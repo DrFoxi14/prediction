@@ -12,7 +12,7 @@ add_library(prediction::core ALIAS prediction_core)
 
 target_include_directories(prediction_core
 	PUBLIC
-		\${CMAKE_CURRENT_SOURCE_DIR}/include
+		${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 target_compile_features(prediction_core PUBLIC cxx_std_17)
