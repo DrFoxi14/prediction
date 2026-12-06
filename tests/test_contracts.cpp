@@ -122,6 +122,21 @@ int main() {
 	};
 	assert(is_valid_event(sustained_note));
 
+	MetricAccentParameters invalid_accent_tolerance;
+	invalid_accent_tolerance.boundary_tolerance = 0.75;
+	assert(!is_valid_metric_accent_parameters(
+		invalid_accent_tolerance
+	));
+
+	const MusicalEvent overflowing_event_end{
+		EventType::Note,
+		std::optional<std::int16_t>{60},
+		Rational{maximum, 1},
+		Rational{1, 1},
+		90
+	};
+	assert(!is_valid_event(overflowing_event_end));
+
 	const MusicalEvent invalid_low_pitch{
 		EventType::Note,
 		std::optional<std::int16_t>{-1},
@@ -307,6 +322,14 @@ int main() {
 	EngineParameters invalid_parameters = defaults;
 	invalid_parameters.candidates.duration_vocabulary.clear();
 	assert(!is_valid_engine_parameters(invalid_parameters));
+
+	EngineParameters invalid_rest_capacity = defaults;
+	invalid_rest_capacity.candidates.max_event_candidates = 1U;
+	assert(!is_valid_engine_parameters(invalid_rest_capacity));
+
+	EngineParameters invalid_rest_fraction = defaults;
+	invalid_rest_fraction.candidates.rest_candidate_fraction = 1.25;
+	assert(!is_valid_engine_parameters(invalid_rest_fraction));
 
 	EngineParameters invalid_adaptation_bounds = defaults;
 	invalid_adaptation_bounds.adaptation.effective_weight_min = 0.40;

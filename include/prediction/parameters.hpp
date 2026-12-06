@@ -36,6 +36,15 @@ struct MicroParameters {
 	double rest_weak_pulse_weight = 0.35;
 	double rest_phrase_boundary_weight = 0.35;
 	double rest_pattern_weight = 0.15;
+
+	double neutral_direction_score = 0.50;
+	double neutral_step_score = 0.50;
+	double neutral_rhythm_score = 0.50;
+	std::uint8_t step_base_semitones = 1;
+	std::uint8_t leap_activation_offset_semitones = 1;
+	double metric_phase_tolerance = 1.0e-9;
+	unsigned rest_pattern_recent_events = 8;
+	std::vector<std::uint8_t> recovery_step_semitones{1U, 2U};
 };
 
 enum class HarmonyRoleIndex : std::uint8_t {
@@ -47,16 +56,36 @@ enum class HarmonyRoleIndex : std::uint8_t {
 };
 
 struct PulseInferenceParameters {
-	unsigned max_ioi_subdivision = 4;
+	std::uint8_t max_ioi_subdivision = 4;
 	unsigned max_recent_iois = 32;
 	unsigned max_phrase_events = 64;
 
 	double ioi_match_tolerance = 0.08;
+	double minimum_ioi_match_tolerance = 1.0e-6;
+	unsigned compound_group_size = 3;
 	double pulse_recency_decay = 0.05;
 	double duration_accent_weight = 0.35;
 	double velocity_accent_weight = 0.15;
 	double phrase_rest_gap_factor = 2.5;
 	double phrase_symmetry_weight = 0.25;
+
+	double interval_match_score_weight = 0.80;
+	double accent_agreement_score_weight = 0.20;
+	double aligned_accent_agreement = 1.0;
+	double unaligned_accent_agreement = 0.25;
+	double neutral_accent_agreement = 0.50;
+	double duration_accent_log_scale = 3.0;
+	double phase_start_fraction = 0.08;
+	double phase_start_accent = 0.78;
+	double phase_other_accent = 0.32;
+	double confidence_base = 0.35;
+	double confidence_margin_weight = 0.65;
+	double phrase_rest_half_factor = 2.0;
+	unsigned phrase_primary_period_events = 4;
+	unsigned phrase_secondary_period_events = 2;
+	double phrase_primary_boundary_score = 1.0;
+	double phrase_secondary_boundary_score = 0.65;
+	double phrase_other_boundary_score = 0.25;
 };
 
 struct GravityParameters {
@@ -73,6 +102,26 @@ struct GravityParameters {
 	double stability_metric_weight = 0.55;
 	double stability_duration_weight = 0.30;
 	double neutral_stability = 0.50;
+	MetricAccentParameters metric_accent;
+
+	std::array<double, 8> scale_degree_stability{{
+		0.18, 1.0, 0.45, 0.78, 0.42, 0.90, 0.62, 0.30
+	}};
+	double out_of_scale_compatibility = 0.15;
+	double in_scale_baseline = 0.52;
+	double out_of_scale_baseline = 0.25;
+	double duration_strength_log_scale = 3.0;
+	double duration_evidence_min = 0.125;
+	double duration_evidence_max = 8.0;
+	double neutral_resolution = 0.50;
+	double harmonic_hint_unlisted_score = 0.35;
+	double harmonic_hint_bass_score = 0.75;
+	double harmonic_hint_evidence_base = 0.50;
+	double harmonic_hint_evidence_scale = 0.50;
+	double leading_tendency_strength = 1.0;
+	double leading_tone_to_tonic_semitones = 1.0;
+	double subdominant_tendency_strength = 0.65;
+	double minimum_tendency_strength = 0.05;
 
 	std::array<std::array<double, 4>, 4>
 		harmonic_transition_weights{{
@@ -97,6 +146,7 @@ struct MemoryParameters {
 
 	double rhythm_distance_max = 1.0;
 	double recency_decay = 0.10;
+	double neutral_score = 0.50;
 
 	unsigned min_motif_order = 2;
 	unsigned max_motif_order = 8;
@@ -136,6 +186,9 @@ struct CandidateGeneratorParameters {
 
 	bool include_rests = true;
 	bool include_harmonic_tones = true;
+	double rest_candidate_fraction = 0.25;
+	std::int16_t fallback_pitch = 60;
+	std::uint8_t default_note_velocity = 80;
 	unsigned max_pitch_candidates = 128;
 	unsigned max_event_candidates = 512;
 };
@@ -143,6 +196,10 @@ struct CandidateGeneratorParameters {
 struct InfillParameters {
 	double left_boundary_weight = 0.50;
 	double right_boundary_weight = 0.50;
+	double empty_boundary_score = 0.50;
+	double rest_boundary_score = 0.55;
+	std::uint8_t preferred_boundary_interval_semitones = 2;
+	double boundary_interval_decay_semitones = 12.0;
 
 	unsigned beam_width = 64;
 	unsigned max_missing_events = 16;
@@ -219,6 +276,7 @@ inline bool is_valid_engine_parameters(
 		!detail::finite_unit_interval(micro.repetition_step_score) ||
 		!detail::finite_nonnegative(micro.step_decay) ||
 		micro.leap_threshold_semitones < 1 ||
+		micro.leap_threshold_semitones > 127 ||
 		!detail::finite_nonnegative(micro.leap_growth_rate) ||
 		!detail::finite_nonnegative(micro.return_step_decay) ||
 		!detail::finite_unit_interval(
@@ -241,6 +299,18 @@ inline bool is_valid_engine_parameters(
 			micro.rest_phrase_boundary_weight
 		) ||
 		!detail::finite_nonnegative(micro.rest_pattern_weight) ||
+		!detail::finite_unit_interval(micro.neutral_direction_score) ||
+		!detail::finite_unit_interval(micro.neutral_step_score) ||
+		!detail::finite_unit_interval(micro.neutral_rhythm_score) ||
+		micro.step_base_semitones == 0U ||
+		micro.step_base_semitones > 127U ||
+		micro.leap_activation_offset_semitones == 0U ||
+		micro.leap_activation_offset_semitones > 127U ||
+		!std::isfinite(micro.metric_phase_tolerance) ||
+		micro.metric_phase_tolerance < 0.0 ||
+		micro.metric_phase_tolerance > 0.5 ||
+		micro.rest_pattern_recent_events == 0 ||
+		micro.recovery_step_semitones.empty() ||
 		!detail::sum_is_one(
 			micro.rest_base_weight,
 			micro.rest_weak_pulse_weight,
@@ -251,6 +321,12 @@ inline bool is_valid_engine_parameters(
 	}
 
 	const GravityParameters& gravity = parameters.gravity;
+	for (const std::uint8_t recovery_step :
+		micro.recovery_step_semitones) {
+		if (recovery_step == 0U || recovery_step > 127U) {
+			return false;
+		}
+	}
 	if (!detail::sum_is_one(
 		gravity.stability_weight,
 		gravity.resolution_weight
@@ -277,6 +353,27 @@ inline bool is_valid_engine_parameters(
 			gravity.stability_duration_weight
 		) ||
 		!detail::finite_unit_interval(gravity.neutral_stability) ||
+		!is_valid_metric_accent_parameters(gravity.metric_accent) ||
+		!detail::finite_unit_interval(gravity.out_of_scale_compatibility) ||
+		!detail::finite_unit_interval(gravity.in_scale_baseline) ||
+		!detail::finite_unit_interval(gravity.out_of_scale_baseline) ||
+		!std::isfinite(gravity.duration_strength_log_scale) ||
+		gravity.duration_strength_log_scale <= 0.0 ||
+		!std::isfinite(gravity.duration_evidence_min) ||
+		gravity.duration_evidence_min <= 0.0 ||
+		!std::isfinite(gravity.duration_evidence_max) ||
+		gravity.duration_evidence_max < gravity.duration_evidence_min ||
+		!detail::finite_unit_interval(gravity.neutral_resolution) ||
+		!detail::finite_unit_interval(gravity.harmonic_hint_unlisted_score) ||
+		!detail::finite_unit_interval(gravity.harmonic_hint_bass_score) ||
+		!detail::finite_unit_interval(gravity.harmonic_hint_evidence_base) ||
+		!detail::finite_unit_interval(gravity.harmonic_hint_evidence_scale) ||
+		!detail::finite_unit_interval(gravity.leading_tendency_strength) ||
+		!std::isfinite(gravity.leading_tone_to_tonic_semitones) ||
+		gravity.leading_tone_to_tonic_semitones <= 0.0 ||
+		gravity.leading_tone_to_tonic_semitones >= 12.0 ||
+		!detail::finite_unit_interval(gravity.subdominant_tendency_strength) ||
+		!detail::finite_unit_interval(gravity.minimum_tendency_strength) ||
 		!detail::sum_is_one(
 			gravity.tension_instability_weight,
 			gravity.tension_unresolved_weight,
@@ -285,6 +382,13 @@ inline bool is_valid_engine_parameters(
 		!std::isfinite(gravity.leap_displacement_range) ||
 		gravity.leap_displacement_range <= 0.0) {
 		return false;
+	}
+
+	for (const double stability :
+		gravity.scale_degree_stability) {
+		if (!detail::finite_unit_interval(stability)) {
+			return false;
+		}
 	}
 
 	for (const auto& row : gravity.harmonic_transition_weights) {
@@ -309,11 +413,56 @@ inline bool is_valid_engine_parameters(
 		pulse.max_recent_iois == 0 ||
 		pulse.max_phrase_events == 0 ||
 		!detail::finite_unit_interval(pulse.ioi_match_tolerance) ||
+		!std::isfinite(pulse.minimum_ioi_match_tolerance) ||
+		pulse.minimum_ioi_match_tolerance <= 0.0 ||
+		pulse.minimum_ioi_match_tolerance > 1.0 ||
+		pulse.compound_group_size == 0U ||
+		pulse.compound_group_size > 255U ||
 		!detail::finite_nonnegative(pulse.pulse_recency_decay) ||
 		!detail::finite_nonnegative(pulse.duration_accent_weight) ||
 		!detail::finite_nonnegative(pulse.velocity_accent_weight) ||
-		!detail::finite_nonnegative(pulse.phrase_rest_gap_factor) ||
-		!detail::finite_unit_interval(pulse.phrase_symmetry_weight)) {
+		!std::isfinite(
+			pulse.duration_accent_weight +
+			pulse.velocity_accent_weight
+		) ||
+		!std::isfinite(pulse.phrase_rest_gap_factor) ||
+		pulse.phrase_rest_gap_factor <= 0.0 ||
+		!detail::finite_unit_interval(pulse.phrase_symmetry_weight) ||
+		!detail::sum_is_one(
+			pulse.interval_match_score_weight,
+			pulse.accent_agreement_score_weight
+		) ||
+		!detail::finite_unit_interval(
+			pulse.aligned_accent_agreement
+		) ||
+		!detail::finite_unit_interval(
+			pulse.unaligned_accent_agreement
+		) ||
+		!detail::finite_unit_interval(pulse.neutral_accent_agreement) ||
+		!std::isfinite(pulse.duration_accent_log_scale) ||
+		pulse.duration_accent_log_scale <= 0.0 ||
+		!detail::finite_unit_interval(pulse.phase_start_fraction) ||
+		!detail::finite_unit_interval(pulse.phase_start_accent) ||
+		!detail::finite_unit_interval(pulse.phase_other_accent) ||
+		!detail::sum_is_one(
+			pulse.confidence_base,
+			pulse.confidence_margin_weight
+		) ||
+		!std::isfinite(pulse.phrase_rest_half_factor) ||
+		pulse.phrase_rest_half_factor <= 0.0 ||
+		pulse.phrase_primary_period_events == 0 ||
+		pulse.phrase_secondary_period_events == 0 ||
+		pulse.phrase_primary_period_events ==
+			pulse.phrase_secondary_period_events ||
+		!detail::finite_unit_interval(
+			pulse.phrase_primary_boundary_score
+		) ||
+		!detail::finite_unit_interval(
+			pulse.phrase_secondary_boundary_score
+		) ||
+		!detail::finite_unit_interval(
+			pulse.phrase_other_boundary_score
+		)) {
 		return false;
 	}
 
@@ -326,6 +475,7 @@ inline bool is_valid_engine_parameters(
 		!std::isfinite(memory.rhythm_distance_max) ||
 		memory.rhythm_distance_max <= 0.0 ||
 		!detail::finite_nonnegative(memory.recency_decay) ||
+		!detail::finite_unit_interval(memory.neutral_score) ||
 		memory.min_motif_order == 0 ||
 		memory.max_motif_order < memory.min_motif_order ||
 		memory.max_suffix_nodes == 0 ||
@@ -365,9 +515,20 @@ inline bool is_valid_engine_parameters(
 	if (candidates.midi_min < 0 ||
 		candidates.midi_max > 127 ||
 		candidates.midi_min > candidates.midi_max ||
+		candidates.fallback_pitch < candidates.midi_min ||
+		candidates.fallback_pitch > candidates.midi_max ||
+		!detail::finite_unit_interval(
+			candidates.rest_candidate_fraction
+		) ||
+		candidates.pitch_window_below > 127U ||
+		candidates.pitch_window_above > 127U ||
+		static_cast<unsigned int>(candidates.default_note_velocity) >
+			127U ||
 		candidates.duration_vocabulary.empty() ||
 		candidates.max_pitch_candidates == 0 ||
-		candidates.max_event_candidates == 0) {
+		candidates.max_event_candidates == 0 ||
+		(candidates.include_rests &&
+			candidates.max_event_candidates < 2U)) {
 		return false;
 	}
 
@@ -399,6 +560,11 @@ inline bool is_valid_engine_parameters(
 
 	if (!detail::finite_nonnegative(infill.left_boundary_weight) ||
 		!detail::finite_nonnegative(infill.right_boundary_weight) ||
+		!detail::finite_unit_interval(infill.empty_boundary_score) ||
+		!detail::finite_unit_interval(infill.rest_boundary_score) ||
+		!std::isfinite(infill.boundary_interval_decay_semitones) ||
+		infill.boundary_interval_decay_semitones <= 0.0 ||
+		infill.preferred_boundary_interval_semitones > 127U ||
 		!std::isfinite(boundary_weight_sum) ||
 		boundary_weight_sum <= 0.0 ||
 		infill.beam_width == 0 ||

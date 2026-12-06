@@ -99,7 +99,7 @@ bool exact_phase(
 	const double quotient = std::floor(onset_value / period_value);
 	if (!std::isfinite(quotient) ||
 		quotient < 0.0 ||
-		quotient > static_cast<double>(
+		quotient >= static_cast<double>(
 			std::numeric_limits<std::int64_t>::max()
 		)) {
 		return false;
@@ -134,24 +134,33 @@ std::vector<const MusicalEvent*> sounding_events(
 	return result;
 }
 
-double event_duration_value(const MusicalEvent& event) noexcept {
-	double value = 1.0;
+double event_duration_value(
+	const MusicalEvent& event,
+	const GravityParameters& parameters
+) {
+	double value = parameters.duration_evidence_min;
 	if (!rational_to_double(event.duration, value)) {
-		return 1.0;
+		return parameters.duration_evidence_min;
 	}
-	return std::clamp(value, 0.125, 8.0);
+	return std::clamp(
+		value,
+		parameters.duration_evidence_min,
+		parameters.duration_evidence_max
+	);
 }
 
 double event_accent(
 	const MusicalContext& context,
-	const MusicalEvent& event
-) noexcept {
+	const MusicalEvent& event,
+	const GravityParameters& parameters
+) {
 	if (context.meter_hint.has_value()) {
-		double accent = 0.5;
+		double accent = parameters.pulse.neutral_accent_agreement;
 		if (metric_accent(
 			event.onset,
 			*context.meter_hint,
-			accent
+			accent,
+			parameters.metric_accent
 		)) {
 			return accent;
 		}
@@ -168,11 +177,14 @@ double event_accent(
 				rational_to_double(period, period_value) &&
 				period_value > 0.0) {
 				const double normalized = phase_value / period_value;
-				return normalized < 0.08 ? 0.78 : 0.32;
+				return normalized <
+					parameters.pulse.phase_start_fraction
+					? parameters.pulse.phase_start_accent
+					: parameters.pulse.phase_other_accent;
 			}
 		}
 	}
-	return 0.5;
+	return parameters.pulse.neutral_accent_agreement;
 }
 
 bool pitch_in_scale(
@@ -237,17 +249,15 @@ HarmonyRole role_for_degree(int degree) noexcept {
 	}
 }
 
-double scale_stability(int degree) noexcept {
-	switch (degree) {
-		case 1: return 1.0;
-		case 3: return 0.78;
-		case 5: return 0.90;
-		case 6: return 0.62;
-		case 2: return 0.45;
-		case 4: return 0.42;
-		case 7: return 0.30;
-		default: return 0.18;
-	}
+double scale_stability(
+	int degree,
+	const GravityParameters& parameters
+) noexcept {
+	const std::size_t index =
+		degree >= 0 && degree <= 7
+			? static_cast<std::size_t>(degree)
+			: 0U;
+	return parameters.scale_degree_stability[index];
 }
 
 std::vector<Rational> recent_iois(
@@ -293,13 +303,31 @@ struct PulseEstimate {
 PulseEstimate estimate_pulse(
 	const std::vector<MusicalEvent>& history,
 	const std::optional<MeterHint>& meter_hint,
-	const PulseInferenceParameters& parameters
+	const GravityParameters& gravity
 ) {
+	const PulseInferenceParameters& parameters = gravity.pulse;
 	PulseEstimate estimate;
 	if (meter_hint.has_value()) {
 		Rational beat;
+		std::vector<std::uint8_t> grouping;
+		if (!infer_pulse_grouping(*meter_hint, grouping)) {
+			return estimate;
+		}
+		bool compound_grouping =
+			!grouping.empty() &&
+			grouping.front() == parameters.compound_group_size;
+		for (const std::uint8_t group : grouping) {
+			compound_grouping =
+				compound_grouping &&
+				group == parameters.compound_group_size;
+		}
+		const std::int64_t pulse_units = compound_grouping
+			? static_cast<std::int64_t>(
+				parameters.compound_group_size
+			)
+			: 1;
 		if (make_rational(
-			4,
+			4 * pulse_units,
 			static_cast<std::int64_t>(meter_hint->denominator),
 			beat
 		)) {
@@ -315,7 +343,7 @@ PulseEstimate estimate_pulse(
 				estimate.phase_unknown = false;
 			}
 			estimate.confidence = 1.0;
-			infer_pulse_grouping(*meter_hint, estimate.grouping);
+			estimate.grouping = std::move(grouping);
 		}
 	} else {
 		const std::vector<Rational> iois =
@@ -377,14 +405,15 @@ PulseEstimate estimate_pulse(
 					std::abs(multiple - nearest) / nearest;
 				const double tolerance = std::max(
 					parameters.ioi_match_tolerance,
-					1.0e-6
+					parameters.minimum_ioi_match_tolerance
 				);
 				const double recency = std::exp(
 					-parameters.pulse_recency_decay *
 					static_cast<double>(reverse)
 				);
 
-				double accent_agreement = 0.5;
+				double accent_agreement =
+					parameters.neutral_accent_agreement;
 				const std::size_t attack_index =
 					pulse_note_offset + index + 1U;
 				if (attack_index < pulse_notes.size()) {
@@ -397,12 +426,14 @@ PulseEstimate estimate_pulse(
 						phase
 					)) {
 						accent_agreement =
-							phase.num == 0 ? 1.0 : 0.25;
+							phase.num == 0
+								? parameters.aligned_accent_agreement
+								: parameters.unaligned_accent_agreement;
 					}
 					const double duration_accent = clamp_unit(
 						std::log2(
-							1.0 + event_duration_value(attack)
-						) / 3.0
+							1.0 + event_duration_value(attack, gravity)
+						) / parameters.duration_accent_log_scale
 					);
 					const double velocity_accent =
 						static_cast<double>(attack.velocity) / 127.0;
@@ -417,7 +448,7 @@ PulseEstimate estimate_pulse(
 								parameters.velocity_accent_weight *
 									velocity_accent
 							) / accent_weight
-							: 0.5;
+							: parameters.neutral_accent_agreement;
 					accent_agreement = 1.0 -
 						std::abs(accent_agreement - observed_accent);
 				}
@@ -426,8 +457,10 @@ PulseEstimate estimate_pulse(
 				const double interval_match =
 					std::exp(-error / tolerance);
 				score += weight * (
-					0.80 * interval_match +
-					0.20 * accent_agreement
+					parameters.interval_match_score_weight *
+						interval_match +
+					parameters.accent_agreement_score_weight *
+						accent_agreement
 				);
 				total_weight += weight;
 			}
@@ -452,7 +485,8 @@ PulseEstimate estimate_pulse(
 				best_score - std::max(0.0, second_score)
 			);
 			estimate.confidence = clamp_unit(
-				0.35 + 0.65 * margin
+				parameters.confidence_base +
+					parameters.confidence_margin_weight * margin
 			);
 			if (history.empty() ||
 				!exact_phase(
@@ -525,16 +559,23 @@ PulseEstimate estimate_pulse(
 				latest_gap > beat * parameters.phrase_rest_gap_factor) {
 				estimate.phrase_boundary = clamp_unit(
 					(latest_gap / beat) /
-					(2.0 * parameters.phrase_rest_gap_factor)
+					(parameters.phrase_rest_half_factor *
+						parameters.phrase_rest_gap_factor)
 				);
 			}
 		}
-		const unsigned int phrase_remainder =
-			estimate.events_in_phrase % 4U;
+		const unsigned int primary_remainder =
+			estimate.events_in_phrase %
+				parameters.phrase_primary_period_events;
+		const unsigned int secondary_remainder =
+			estimate.events_in_phrase %
+				parameters.phrase_secondary_period_events;
 		const double phrase_symmetry =
-			phrase_remainder == 0U
-				? 1.0
-				: (phrase_remainder == 2U ? 0.65 : 0.25);
+			primary_remainder == 0U
+				? parameters.phrase_primary_boundary_score
+				: (secondary_remainder == 0U
+					? parameters.phrase_secondary_boundary_score
+					: parameters.phrase_other_boundary_score);
 		const double symmetry_weight =
 			parameters.phrase_symmetry_weight;
 		estimate.phrase_boundary = clamp_unit(
@@ -557,7 +598,7 @@ TonalState infer_tonal_state(
 	const PulseEstimate pulse = estimate_pulse(
 		history,
 		meter_hint,
-		parameters.pulse
+		parameters
 	);
 	state.pulse_state.beat_period = pulse.period;
 	state.pulse_state.phase = pulse.phase;
@@ -601,25 +642,24 @@ TonalState infer_tonal_state(
 					0.0,
 					current_time - onset
 				);
-				const double accent = meter_hint.has_value()
-					? event_accent(
-						MusicalContext{
-							{},
-							meter_hint,
-							harmonic_hint,
-							state
-						},
-						*event
-					)
-					: 0.5;
+				const double accent = event_accent(
+					MusicalContext{
+						{},
+						meter_hint,
+						harmonic_hint,
+						state
+					},
+					*event,
+					parameters
+				);
 				const double mass =
-					event_duration_value(*event) *
+					event_duration_value(*event, parameters) *
 					(1.0 + parameters.metric_evidence_weight * accent) *
 					std::exp(-parameters.tonal_memory_decay * elapsed);
 				const double compatibility =
 					pitch_in_scale(*event->midi_pitch, key)
 						? 1.0
-						: 0.15;
+						: parameters.out_of_scale_compatibility;
 				weighted_evidence += mass * compatibility;
 				total_mass += mass;
 			}
@@ -641,7 +681,9 @@ TonalState infer_tonal_state(
 					);
 				normalized += parameters.harmonic_hint_weight *
 					harmonic_hint->strength *
-					(0.5 + 0.5 * hint_fraction);
+					(parameters.harmonic_hint_evidence_base +
+					parameters.harmonic_hint_evidence_scale *
+						hint_fraction);
 			}
 			evidence.push_back(normalized);
 		}
@@ -697,20 +739,18 @@ TonalState infer_tonal_state(
 		state.distribution[best_index].hypothesis;
 
 	const MusicalEvent* latest = notes.back();
-	double best_degree_mass = -1.0;
 	int selected_degree = 0;
 	HarmonyRole selected_role = HarmonyRole::Unknown;
-	for (const TonalHypothesisProbability& item : state.distribution) {
-		const int degree = scale_degree(
+	double best_degree_mass = 0.0;
+	if (state.dominant_hypothesis.has_value()) {
+		selected_degree = scale_degree(
 			*latest->midi_pitch,
-			item.hypothesis
+			*state.dominant_hypothesis
 		);
-		if (degree > 0 &&
-			item.probability > best_degree_mass) {
-			best_degree_mass = item.probability;
-			selected_degree = degree;
-			selected_role = role_for_degree(degree);
-		}
+		selected_role = role_for_degree(selected_degree);
+		best_degree_mass = selected_degree > 0
+			? state.distribution[best_index].probability
+			: 0.0;
 	}
 	state.harmonic_function.scale_degree =
 		static_cast<std::uint8_t>(selected_degree);
@@ -718,37 +758,52 @@ TonalState infer_tonal_state(
 	state.harmonic_function.confidence =
 		clamp_unit(best_degree_mass);
 
-	if (state.dominant_hypothesis.has_value() &&
-		(selected_degree == 7 || selected_degree == 4)) {
+	if (state.dominant_hypothesis.has_value()) {
 		const KeyHypothesis& key = *state.dominant_hypothesis;
 		const std::size_t mode =
 			static_cast<std::size_t>(key.mode);
-		const int target_interval = selected_degree == 7
-			? scale_patterns[mode][0]
-			: scale_patterns[mode][2];
-		state.tendency.active = true;
-		state.tendency.target_pitch_class =
-			static_cast<std::uint8_t>(
-				(static_cast<int>(key.tonic_pitch_class) +
-					target_interval) % 12
+		const double leading_interval =
+			12.0 -
+			static_cast<double>(scale_patterns[mode][6]);
+		const bool has_leading_tone =
+			std::abs(
+				leading_interval -
+				parameters.leading_tone_to_tonic_semitones
+			) <= score_epsilon;
+		const bool has_tendency =
+			(selected_degree == 7 && has_leading_tone) ||
+			selected_degree == 4;
+		if (has_tendency) {
+			const int target_interval = selected_degree == 7
+				? scale_patterns[mode][0]
+				: scale_patterns[mode][2];
+			state.tendency.active = true;
+			state.tendency.target_pitch_class =
+				static_cast<std::uint8_t>(
+					(static_cast<int>(key.tonic_pitch_class) +
+						target_interval) % 12
+				);
+			state.tendency.target_scale_degree =
+				selected_degree == 7
+					? static_cast<std::uint8_t>(1U)
+					: static_cast<std::uint8_t>(3U);
+			state.tendency.strength = clamp_unit(
+				state.harmonic_function.confidence *
+				(selected_degree == 7
+					? parameters.leading_tendency_strength
+					: parameters.subdominant_tendency_strength)
 			);
-		state.tendency.target_scale_degree =
-			selected_degree == 7
-				? static_cast<std::uint8_t>(1U)
-				: static_cast<std::uint8_t>(3U);
-		state.tendency.strength = clamp_unit(
-			state.harmonic_function.confidence *
-			(selected_degree == 7 ? 1.0 : 0.65)
-		);
+		}
 	}
 	if (!history.empty() &&
 		history.back().type == EventType::Rest &&
 		state.tendency.active) {
 		state.tendency.strength *= std::exp(
 			-parameters.tonal_memory_decay *
-			event_duration_value(history.back())
+			event_duration_value(history.back(), parameters)
 		);
-		if (state.tendency.strength < 0.05) {
+		if (state.tendency.strength <
+			parameters.minimum_tendency_strength) {
 			state.tendency = TendencyState{};
 		}
 	}
@@ -757,11 +812,17 @@ TonalState infer_tonal_state(
 
 double metric_accent_for(
 	const MusicalContext& context,
-	const Rational& onset
-) noexcept {
+	const Rational& onset,
+	const GravityParameters& parameters
+) {
 	if (context.meter_hint.has_value()) {
-		double value = 0.5;
-		if (metric_accent(onset, *context.meter_hint, value)) {
+		double value = parameters.pulse.neutral_accent_agreement;
+		if (metric_accent(
+			onset,
+			*context.meter_hint,
+			value,
+			parameters.metric_accent
+		)) {
 			return value;
 		}
 	}
@@ -775,13 +836,14 @@ double metric_accent_for(
 			if (rational_to_double(phase, phase_value) &&
 				rational_to_double(period, period_value) &&
 				period_value > 0.0) {
-				return phase_value / period_value < 0.08
-					? 0.78
-					: 0.32;
+				return phase_value / period_value <
+					parameters.pulse.phase_start_fraction
+					? parameters.pulse.phase_start_accent
+					: parameters.pulse.phase_other_accent;
 			}
 		}
 	}
-	return 0.5;
+	return parameters.pulse.neutral_accent_agreement;
 }
 
 struct GroupPosition {
@@ -792,7 +854,8 @@ struct GroupPosition {
 
 GroupPosition pulse_group_position(
 	const MusicalContext& context,
-	const Rational& onset
+	const Rational& onset,
+	double phase_tolerance
 ) {
 	GroupPosition position;
 	if (!context.meter_hint.has_value()) {
@@ -821,8 +884,8 @@ GroupPosition pulse_group_position(
 	for (const std::uint8_t group : grouping) {
 		const double group_length = static_cast<double>(group);
 		const double group_end = group_start + group_length;
-		if (phase >= group_start - 1.0e-9 &&
-			phase < group_end - 1.0e-9) {
+		if (phase >= group_start - phase_tolerance &&
+			phase < group_end - phase_tolerance) {
 			position.known = true;
 			position.length =
 				group_length * 4.0 /
@@ -843,7 +906,7 @@ double duration_continuity(
 	const Rational& duration,
 	const MicroParameters& parameters
 ) {
-	double ratio_score = 0.5;
+	double ratio_score = parameters.neutral_rhythm_score;
 	double candidate_duration = 0.0;
 	if (!rational_to_double(duration, candidate_duration) ||
 		candidate_duration <= 0.0) {
@@ -867,8 +930,12 @@ double duration_continuity(
 		}
 	}
 
-	const GroupPosition group = pulse_group_position(context, onset);
-	double completion = 0.5;
+	const GroupPosition group = pulse_group_position(
+		context,
+		onset,
+		parameters.metric_phase_tolerance
+	);
+	double completion = parameters.neutral_rhythm_score;
 	if (group.known && group.length > 0.0) {
 		completion = std::exp(
 			-parameters.pulse_group_completion_decay *
@@ -885,14 +952,17 @@ double duration_continuity(
 }
 
 double recent_rest_pattern(
-	const MusicalContext& context
+	const MusicalContext& context,
+	const MicroParameters& parameters
 ) noexcept {
 	if (context.history.empty()) {
 		return 0.0;
 	}
 	const std::size_t count = std::min<std::size_t>(
 		context.history.size(),
-		8U
+		static_cast<std::size_t>(
+			parameters.rest_pattern_recent_events
+		)
 	);
 	std::size_t rests = 0U;
 	for (std::size_t offset = 0U; offset < count; ++offset) {
@@ -914,7 +984,8 @@ double micro_score(
 	const MicroParameters& micro = parameters.micro;
 	const double accent = metric_accent_for(
 		context,
-		candidate.onset
+		candidate.onset,
+		parameters.gravity
 	);
 	const double rhythm = duration_continuity(
 		context,
@@ -931,7 +1002,7 @@ double micro_score(
 			micro.rest_weak_pulse_weight * (1.0 - accent) +
 			micro.rest_phrase_boundary_weight * phrase_boundary +
 			micro.rest_pattern_weight *
-				recent_rest_pattern(context)
+				recent_rest_pattern(context, micro)
 		);
 		return clamp_unit(
 			micro.rest_rhythm_weight * rhythm +
@@ -942,10 +1013,10 @@ double micro_score(
 	const std::vector<const MusicalEvent*> notes =
 		sounding_events(context.history);
 	if (notes.empty() || !candidate.midi_pitch.has_value()) {
-		const double step = 0.5;
 		return clamp_unit(
-			micro.directional_weight * 0.5 +
-			micro.step_weight * step +
+			micro.directional_weight *
+				micro.neutral_direction_score +
+			micro.step_weight * micro.neutral_step_score +
 			micro.rhythmic_weight * rhythm
 		);
 	}
@@ -962,7 +1033,7 @@ double micro_score(
 			);
 	}
 
-	double inertia = 0.5;
+	double inertia = micro.neutral_direction_score;
 	if (previous_interval != 0) {
 		if (delta == 0) {
 			inertia = 0.0;
@@ -978,7 +1049,11 @@ double micro_score(
 		? micro.repetition_step_score
 		: std::exp(
 			-micro.step_decay *
-			static_cast<double>(absolute_delta - 1)
+			static_cast<double>(std::max(
+				0,
+				absolute_delta -
+					static_cast<int>(micro.step_base_semitones)
+			))
 		);
 
 	double leap_activation = 0.0;
@@ -989,7 +1064,10 @@ double micro_score(
 		leap_activation = 1.0 - std::exp(
 			-micro.leap_growth_rate *
 			static_cast<double>(
-				absolute_previous - threshold + 1
+				absolute_previous - threshold +
+					static_cast<int>(
+						micro.leap_activation_offset_semitones
+					)
 			)
 		);
 	}
@@ -998,15 +1076,20 @@ double micro_score(
 	if (previous_interval != 0 &&
 		delta != 0 &&
 		sign_of(delta) != sign_of(previous_interval)) {
-		const double one_step = std::exp(
-			-micro.return_step_decay *
-			std::abs(static_cast<double>(absolute_delta) - 1.0)
-		);
-		const double two_steps = std::exp(
-			-micro.return_step_decay *
-			std::abs(static_cast<double>(absolute_delta) - 2.0)
-		);
-		return_score = std::max(one_step, two_steps);
+		for (const std::uint8_t recovery_step :
+			micro.recovery_step_semitones) {
+			const double recovery_score = std::exp(
+				-micro.return_step_decay *
+				std::abs(
+					static_cast<double>(absolute_delta) -
+					static_cast<double>(recovery_step)
+				)
+			);
+			return_score = std::max(
+				return_score,
+				recovery_score
+			);
+		}
 	}
 
 	const double direction_score =
@@ -1033,9 +1116,10 @@ int role_index(HarmonyRole role) noexcept {
 
 double hint_pitch_compatibility(
 	const HarmonicHint& hint,
-	std::int16_t pitch
+	std::int16_t pitch,
+	const GravityParameters& parameters
 ) noexcept {
-	double score = 0.35;
+	double score = parameters.harmonic_hint_unlisted_score;
 	for (const std::int16_t chord_pitch : hint.chord_tones) {
 		if (midi_pitch_class(chord_pitch) == midi_pitch_class(pitch)) {
 			score = 1.0;
@@ -1045,7 +1129,7 @@ double hint_pitch_compatibility(
 	if (hint.bass_midi_pitch.has_value() &&
 		midi_pitch_class(*hint.bass_midi_pitch) ==
 			midi_pitch_class(pitch)) {
-		score = std::max(score, 0.75);
+		score = std::max(score, parameters.harmonic_hint_bass_score);
 	}
 	return score;
 }
@@ -1064,11 +1148,13 @@ double gravity_score(
 	const GravityParameters& gravity = parameters.gravity;
 	const double accent = metric_accent_for(
 		context,
-		candidate.onset
+		candidate.onset,
+		gravity
 	);
-	const double duration = event_duration_value(candidate);
+	const double duration = event_duration_value(candidate, gravity);
 	const double duration_strength = clamp_unit(
-		std::log2(1.0 + duration) / 3.0
+		std::log2(1.0 + duration) /
+			gravity.duration_strength_log_scale
 	);
 	const double metric_strength = clamp_unit(
 		gravity.stability_base +
@@ -1083,8 +1169,10 @@ double gravity_score(
 			*candidate.midi_pitch,
 			item.hypothesis
 		);
-		const double stable = scale_stability(degree);
-		const double baseline = degree == 0 ? 0.25 : 0.52;
+		const double stable = scale_stability(degree, gravity);
+		const double baseline = degree == 0
+			? gravity.out_of_scale_baseline
+			: gravity.in_scale_baseline;
 		stability += item.probability * (
 			metric_strength * stable +
 			(1.0 - metric_strength) * baseline
@@ -1094,7 +1182,7 @@ double gravity_score(
 		stability = gravity.neutral_stability;
 	}
 
-	double resolution = 0.5;
+	double resolution = gravity.neutral_resolution;
 	const int candidate_role = [&tonal, &candidate]() {
 		if (!tonal.dominant_hypothesis.has_value()) {
 			return 0;
@@ -1114,22 +1202,6 @@ double gravity_score(
 		][static_cast<std::size_t>(candidate_role)];
 	}
 
-	if (tonal.dominant_hypothesis.has_value()) {
-		const int previous_degree =
-			static_cast<int>(tonal.harmonic_function.scale_degree);
-		const int next_degree = scale_degree(
-			*candidate.midi_pitch,
-			*tonal.dominant_hypothesis
-		);
-		if (previous_degree == 7 && next_degree == 1) {
-			resolution = std::max(resolution, 1.0);
-		} else if (previous_degree == 4 && next_degree == 3) {
-			resolution = std::max(resolution, 0.9);
-		} else if (previous_degree == 2 && next_degree == 1) {
-			resolution = std::max(resolution, 0.8);
-		}
-	}
-
 	if (tonal.tendency.active &&
 		tonal.tendency.target_pitch_class.has_value() &&
 		midi_pitch_class(*candidate.midi_pitch) ==
@@ -1145,7 +1217,8 @@ double gravity_score(
 	if (context.harmonic_hint.has_value()) {
 		const double hint = hint_pitch_compatibility(
 			*context.harmonic_hint,
-			*candidate.midi_pitch
+			*candidate.midi_pitch,
+			gravity
 		);
 		resolution = clamp_unit(
 			(1.0 - gravity.harmonic_hint_weight *
@@ -1228,6 +1301,7 @@ void rebuild_structural_index(
 			}
 			const std::size_t start = end + 1U - order;
 			std::uint32_t node_index = 0U;
+			bool complete = true;
 			for (std::size_t index = start; index <= end; ++index) {
 				const StructuralToken token = index == 0U
 					? StructuralToken{
@@ -1252,6 +1326,7 @@ void rebuild_structural_index(
 						static_cast<std::size_t>(
 							parameters.max_suffix_nodes
 						)) {
+						complete = false;
 						break;
 					}
 					const std::uint32_t child_index =
@@ -1267,18 +1342,20 @@ void rebuild_structural_index(
 					node_index = edge->second;
 				}
 			}
-			if (node_index < memory.suffix_index.nodes.size()) {
+			if (complete && node_index <
+				memory.suffix_index.nodes.size()) {
 				std::vector<std::uint64_t>& occurrences =
 					memory.suffix_index.nodes[node_index]
 						.occurrence_indices;
-				if (occurrences.size() <
+				if (occurrences.size() >=
 					static_cast<std::size_t>(
 						parameters.max_occurrences_per_node
 					)) {
-					occurrences.push_back(
-						static_cast<std::uint64_t>(end)
-					);
+					occurrences.erase(occurrences.begin());
 				}
+				occurrences.push_back(
+					static_cast<std::uint64_t>(end)
+				);
 			}
 		}
 	}
@@ -1339,7 +1416,7 @@ double memory_score(
 ) {
 	const std::vector<MusicalEvent>& history = context.history;
 	if (history.size() < 2U) {
-		return 0.5;
+		return parameters.neutral_score;
 	}
 
 	const std::size_t max_order = std::min<std::size_t>(
@@ -1352,17 +1429,78 @@ double memory_score(
 	double contour_evidence = 0.0;
 	double rhythm_evidence = 0.0;
 
+	std::vector<bool> occurrence_seen(history.size(), false);
 	for (std::size_t order = min_order;
 		order <= max_order;
 		++order) {
+		std::fill(
+			occurrence_seen.begin(),
+			occurrence_seen.end(),
+			false
+		);
 		if (order >= history.size()) {
 			continue;
 		}
 		const std::size_t current_start =
 			history.size() - order;
-		for (std::size_t occurrence = 0U;
-			occurrence + order < history.size();
-			++occurrence) {
+		std::vector<std::size_t> occurrence_starts;
+		if (context.structural_memory.suffix_index.indexed_event_count ==
+			history.size()) {
+			const auto& nodes =
+				context.structural_memory.suffix_index.nodes;
+			std::uint32_t node_index = 0U;
+			bool suffix_found = !nodes.empty();
+			for (std::size_t index = current_start;
+				suffix_found && index < history.size();
+				++index) {
+				const StructuralToken token = make_structural_token(
+					history[index - 1U],
+					history[index]
+				);
+				const auto edge = nodes[
+					static_cast<std::size_t>(node_index)
+				].edges.find(token);
+				if (edge == nodes[
+					static_cast<std::size_t>(node_index)
+				].edges.end()) {
+					suffix_found = false;
+				} else {
+					node_index = edge->second;
+				}
+			}
+			if (suffix_found &&
+				static_cast<std::size_t>(node_index) < nodes.size()) {
+				for (const std::uint64_t occurrence_end :
+					nodes[static_cast<std::size_t>(node_index)]
+						.occurrence_indices) {
+					const std::size_t end_index =
+						static_cast<std::size_t>(occurrence_end);
+					if (end_index + 1U >= order &&
+						end_index + 1U < history.size()) {
+						const std::size_t occurrence_start =
+							end_index + 1U - order;
+						if (!occurrence_seen[occurrence_start]) {
+							occurrence_starts.push_back(
+								occurrence_start
+							);
+							occurrence_seen[occurrence_start] = true;
+						}
+					}
+				}
+			}
+		}
+		if (tonal.dominant_hypothesis.has_value() ||
+			occurrence_starts.empty()) {
+			for (std::size_t occurrence = 0U;
+				occurrence + order < history.size();
+				++occurrence) {
+				if (!occurrence_seen[occurrence]) {
+					occurrence_starts.push_back(occurrence);
+					occurrence_seen[occurrence] = true;
+				}
+			}
+		}
+		for (const std::size_t occurrence : occurrence_starts) {
 			if (occurrence == current_start) {
 				continue;
 			}
@@ -1446,10 +1584,11 @@ double memory_score(
 							diatonic_transposition = false;
 						} else if (!have_degree_offset) {
 							degree_offset =
-								current_degree - earlier_degree;
+								(current_degree - earlier_degree + 7) % 7;
 							have_degree_offset = true;
-						} else if (current_degree - earlier_degree !=
-							degree_offset) {
+						} else if (
+							(current_degree - earlier_degree + 7) % 7 !=
+								degree_offset) {
 							diatonic_transposition = false;
 						}
 					} else {
@@ -1525,9 +1664,12 @@ double memory_score(
 							.midi_pitch,
 						*tonal.dominant_hypothesis
 					);
+					const int degree_offset =
+						(current_degree - earlier_degree + 7) % 7;
+					const int unwrapped_degree =
+						(expected_degree - 1 + degree_offset) % 7;
 					const int target_degree =
-						expected_degree +
-						(current_degree - earlier_degree);
+						(unwrapped_degree + 7) % 7 + 1;
 					candidate_matches =
 						expected_degree > 0 &&
 						current_degree > 0 &&
@@ -1623,7 +1765,7 @@ double calculate_tension(
 		return 0.0;
 	}
 	const MusicalEvent& latest = *notes.back();
-	double stability = 0.5;
+	double stability = parameters.gravity.neutral_stability;
 	if (latest.midi_pitch.has_value()) {
 		stability = 0.0;
 		for (const TonalHypothesisProbability& item :
@@ -1632,29 +1774,17 @@ double calculate_tension(
 				scale_degree(
 					*latest.midi_pitch,
 					item.hypothesis
-				)
+				),
+				parameters.gravity
 			);
 		}
 		if (tonal.distribution.empty()) {
-			stability = 0.5;
+			stability = parameters.gravity.neutral_stability;
 		}
 	}
-	double unresolved = tonal.tendency.active
+	const double unresolved = tonal.tendency.active
 		? tonal.tendency.strength
 		: 0.0;
-	const int degree = static_cast<int>(
-		tonal.harmonic_function.scale_degree
-	);
-	if (!tonal.tendency.active) {
-		if (degree == 7) {
-			unresolved = 1.0;
-		} else if (degree == 4) {
-			unresolved = 0.65;
-		} else if (tonal.harmonic_function.role ==
-			HarmonyRole::Dominant) {
-			unresolved = 0.45;
-		}
-	}
 	int last_interval = 0;
 	if (notes.size() >= 2U) {
 		last_interval =
@@ -1669,7 +1799,10 @@ double calculate_tension(
 	const double displacement = clamp_unit(
 		static_cast<double>(std::max(
 			0,
-			std::abs(last_interval) - threshold + 1
+			std::abs(last_interval) - threshold +
+				static_cast<int>(
+					parameters.micro.leap_activation_offset_semitones
+				)
 		)) / parameters.gravity.leap_displacement_range
 	);
 	return clamp_unit(
@@ -2074,7 +2207,7 @@ bool valid_layer_forecast(
 	const LayerForecast& forecast
 ) noexcept {
 	if (forecast.candidates.empty()) {
-		return true;
+		return false;
 	}
 	double sum = 0.0;
 	for (const ForecastCandidate& candidate : forecast.candidates) {
@@ -2088,6 +2221,38 @@ bool valid_layer_forecast(
 	}
 	return std::isfinite(sum) &&
 		std::abs(sum - 1.0) <= 1.0e-7;
+}
+
+bool valid_prediction_forecasts(
+	const LayerForecasts& forecasts
+) noexcept {
+	if (!valid_layer_forecast(forecasts.micro) ||
+		!valid_layer_forecast(forecasts.gravity) ||
+		!valid_layer_forecast(forecasts.memory)) {
+		return false;
+	}
+	const std::size_t candidate_count =
+		forecasts.micro.candidates.size();
+	if (forecasts.gravity.candidates.size() != candidate_count ||
+		forecasts.memory.candidates.size() != candidate_count) {
+		return false;
+	}
+	for (std::size_t index = 0U;
+		index < candidate_count;
+		++index) {
+		const MusicalEvent& event =
+			forecasts.micro.candidates[index].event;
+		if (!same_predicted_event(
+			event,
+			forecasts.gravity.candidates[index].event
+		) || !same_predicted_event(
+			event,
+			forecasts.memory.candidates[index].event
+		)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 struct GapBeam {
@@ -2127,27 +2292,34 @@ bool gap_beam_less(
 
 double boundary_compatibility(
 	const std::vector<MusicalEvent>& before,
-	const std::vector<MusicalEvent>& after
+	const std::vector<MusicalEvent>& after,
+	const InfillParameters& parameters
 ) noexcept {
 	if (before.empty() || after.empty()) {
-		return 0.5;
+		return parameters.empty_boundary_score;
 	}
 	const MusicalEvent& left = before.back();
 	const MusicalEvent& right = after.front();
 	if (left.type == EventType::Rest ||
 		right.type == EventType::Rest) {
-		return 0.55;
+		return parameters.rest_boundary_score;
 	}
 	if (!left.midi_pitch.has_value() ||
 		!right.midi_pitch.has_value()) {
-		return 0.5;
+		return parameters.empty_boundary_score;
 	}
 	const int interval = std::abs(
 		static_cast<int>(*left.midi_pitch) -
 		static_cast<int>(*right.midi_pitch)
 	);
 	return clamp_unit(std::exp(
-		-static_cast<double>(std::max(0, interval - 2)) / 12.0
+		-static_cast<double>(std::max(
+			0,
+			interval -
+				static_cast<int>(
+					parameters.preferred_boundary_interval_semitones
+				)
+		)) / parameters.boundary_interval_decay_semitones
 	));
 }
 
@@ -2163,6 +2335,7 @@ PredictionEngine::PredictionEngine(
 }
 
 void PredictionEngine::reset() {
+	const std::uint64_t next_revision = context_.revision + 1U;
 	context_ = MusicalContext{};
 	context_.effective_weights = initial_weights(
 		parameters_.base_weights,
@@ -2170,7 +2343,7 @@ void PredictionEngine::reset() {
 	);
 	context_.last_surprise = LayerSurprise{};
 	context_.has_last_surprise = false;
-	context_.revision = 0U;
+	context_.revision = next_revision;
 }
 
 bool PredictionEngine::set_meter_hint(
@@ -2222,9 +2395,9 @@ bool PredictionEngine::observe(
 	if (!is_valid_event(actual_event) ||
 		context_.history.empty() ||
 		previous_prediction.context_revision != context_.revision ||
-		!valid_layer_forecast(previous_prediction.layer_forecasts.micro) ||
-		!valid_layer_forecast(previous_prediction.layer_forecasts.gravity) ||
-		!valid_layer_forecast(previous_prediction.layer_forecasts.memory)) {
+		!valid_prediction_forecasts(
+			previous_prediction.layer_forecasts
+		)) {
 		return false;
 	}
 
@@ -2482,12 +2655,14 @@ GapPredictionResult PredictionEngine::predict_gap(
 					candidate.left_boundary_score =
 						boundary_compatibility(
 							left_context,
-							candidate.events
+							candidate.events,
+							parameters_.infill
 						);
 					candidate.right_boundary_score =
 						boundary_compatibility(
 							candidate.events,
-							right_context
+							right_context,
+							parameters_.infill
 						);
 					const double boundary_weight_sum =
 						parameters_.infill.left_boundary_weight +

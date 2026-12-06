@@ -50,11 +50,13 @@ bool infer_pulse_grouping(
 bool metric_accent(
 	const Rational& absolute_onset_beats,
 	const MeterHint& hint,
-	double& accent
-) noexcept {
+	double& accent,
+	const MetricAccentParameters& parameters
+) {
 	if (!is_canonical_rational(absolute_onset_beats) ||
 		absolute_onset_beats.num < 0 ||
-		!is_valid_meter_hint(hint)) {
+		!is_valid_meter_hint(hint) ||
+		!is_valid_metric_accent_parameters(parameters)) {
 		return false;
 	}
 
@@ -81,24 +83,28 @@ bool metric_accent(
 	if (phase < 0.0) {
 		phase += measure_units;
 	}
-	if (phase < 1.0e-9 ||
-		std::abs(phase - measure_units) < 1.0e-9) {
-		accent = 1.0;
+	if (phase < parameters.boundary_tolerance ||
+		std::abs(phase - measure_units) <
+			parameters.boundary_tolerance) {
+		accent = parameters.measure_downbeat;
 		return true;
 	}
 
 	double group_start = 0.0;
 	for (const std::uint8_t group : grouping) {
 		group_start += static_cast<double>(group);
-		if (std::abs(phase - group_start) < 1.0e-9) {
-			accent = 0.80;
+		if (std::abs(phase - group_start) <
+			parameters.boundary_tolerance) {
+			accent = parameters.group_start;
 			return true;
 		}
 	}
 
 	const double distance_to_unit =
 		std::abs(phase - std::round(phase));
-	accent = distance_to_unit < 1.0e-9 ? 0.45 : 0.20;
+	accent = distance_to_unit < parameters.boundary_tolerance
+		? parameters.beat
+		: parameters.subdivision;
 	return true;
 }
 

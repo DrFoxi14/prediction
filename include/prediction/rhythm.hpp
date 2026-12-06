@@ -442,11 +442,41 @@ bool infer_pulse_grouping(
 	std::vector<std::uint8_t>& grouping
 );
 
+struct MetricAccentParameters {
+	double measure_downbeat = 1.0;
+	double group_start = 0.80;
+	double beat = 0.45;
+	double subdivision = 0.20;
+	double boundary_tolerance = 1.0e-9;
+};
+
+inline bool is_valid_metric_accent_parameters(
+	const MetricAccentParameters& parameters
+) noexcept {
+	return std::isfinite(parameters.measure_downbeat) &&
+		parameters.measure_downbeat >= 0.0 &&
+		parameters.measure_downbeat <= 1.0 &&
+		std::isfinite(parameters.group_start) &&
+		parameters.group_start >= 0.0 &&
+		parameters.group_start <= 1.0 &&
+		std::isfinite(parameters.beat) &&
+		parameters.beat >= 0.0 &&
+		parameters.beat <= 1.0 &&
+		std::isfinite(parameters.subdivision) &&
+		parameters.subdivision >= 0.0 &&
+		parameters.subdivision <= 1.0 &&
+		std::isfinite(parameters.boundary_tolerance) &&
+		parameters.boundary_tolerance > 0.0 &&
+		parameters.boundary_tolerance <= 0.5;
+}
+
 // Accent is normalized to [0,1]. Returns false when grouping/phase is unknown.
 bool metric_accent(
 	const Rational& absolute_onset_beats,
 	const MeterHint& hint,
-	double& accent
-) noexcept;
+	double& accent,
+	const MetricAccentParameters& parameters =
+		MetricAccentParameters{}
+);
 
 } // namespace prediction

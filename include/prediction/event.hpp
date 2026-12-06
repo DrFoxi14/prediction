@@ -30,6 +30,11 @@ inline bool is_valid_event(const MusicalEvent& event) noexcept {
 		return false;
 	}
 
+	Rational event_end;
+	if (!checked_add(event.onset, event.duration, event_end)) {
+		return false;
+	}
+
 	switch (event.type) {
 		case EventType::Note:
 			return event.midi_pitch.has_value() &&

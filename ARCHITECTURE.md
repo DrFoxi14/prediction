@@ -1,7 +1,7 @@
 # Deterministic Musical Prediction Core
 ## Architecture Proposal — v0.3
 
-**Status:** Initial C++17 implementation with contract tests, runtime tests, and CI.  
+**Status:** Initial C++17 implementation and test suite authored; CI workflow configured, execution not yet verified.  
 **Language:** C++17, standard library only.  
 **Core input:** Sound-event sequence plus exact musical time.  
 **Modes:** Forward real-time prediction and bounded Gap / Infill.  
@@ -42,6 +42,7 @@ Invariants:
 - Rest: midi_pitch is std::nullopt and velocity is zero.
 - onset is a canonical, nonnegative Rational.
 - duration is a canonical, strictly positive Rational.
+- onset + duration must also be representable by checked Rational addition; events whose end overflows are rejected.
 - No meter is required to validate or use an event.
 - There are no measure indices or tie flags in the core event.
 - Event matching for prediction surprise ignores velocity, but uses event type, pitch, onset, and duration.
@@ -240,7 +241,7 @@ where a_rr and a_rp are nonnegative and sum to one. Rest candidates never receiv
 
 ### 4.1 Pulse and meter induction
 
-With MeterHint, use its numerator, denominator, and pulse_grouping when supplied. If grouping is absent, apply the documented deterministic grouping inference rules and expose uncertainty if grouping is ambiguous.
+With MeterHint, use its numerator, denominator, and pulse_grouping when supplied. If grouping is absent, apply deterministic conventional grouping rules. When all inferred groups are equal to the configured compound group size (for example 6/8 with {3,3}), beat_period is the full group duration in quarter-note beats; otherwise it is one denominator-note unit. Explicit grouping is recommended for unusual meters.
 
 Without MeterHint, estimate pulse from the stream:
 
@@ -255,14 +256,7 @@ Candidate generation, quantization tolerance, subdivision limit, and tie-breakin
 
 ### 4.2 Phrase arc
 
-Pulse and phrase state are updated online from:
-- gaps between attacks and explicit rests;
-- duration accents and velocity accents;
-- repeated phrase lengths;
-- similarity between consecutive phrase contours and rhythmic profiles;
-- approximate 2+2 and 4+4 phrase symmetry, measured in inferred pulse units rather than bar indices.
-
-The phrase tracker exposes phrase-boundary strength in [0,1]. Symmetry is evidence, not a hard assumption: asymmetric, through-composed, or irregular phrases remain valid.
+The current phrase tracker exposes phrase-boundary strength in [0,1] using explicit Rest duration, gaps between sounding attacks, and configurable symmetry periods over recent attack counts. It does not yet compare phrase contours or rhythmic profiles, and it does not infer a full phrase grammar. Symmetry is evidence, not a hard assumption: asymmetric, through-composed, or irregular phrases remain valid.
 
 ### 4.3 Tonal hypotheses with normalized evidence
 
@@ -311,13 +305,9 @@ U is tonal uncertainty, not musical tension.
 
 ### 4.4 Implicit harmonic function
 
-Under active tonal hypotheses, map recent melody pitch classes to scale degrees and maintain a probability distribution over functional harmony:
-- diatonic degrees I, ii, iii, IV, V, vi, and vii°;
-- functional roles Tonic, Predominant/Subdominant, Dominant, Other, and Unknown.
+The current implementation maps the latest sounding pitch to a scale degree under the dominant key/mode hypothesis and assigns a compact functional role (Tonic, Predominant, Dominant, or Unknown). Candidate roles are scored with a configurable transition matrix. This is a compact functional-role estimate, not a probability distribution over chords and not a full probabilistic chord-progression tracker. An optional HarmonicHint refines chord-tone and bass compatibility but does not replace melodic inference or hard-filter candidate notes.
 
-The inference uses duration/accent-weighted melodic evidence, recent functional-state continuity, and a configurable harmonic-function transition matrix. An optional HarmonicHint refines chord-degree and bass evidence but does not replace melodic inference or hard-filter candidate notes.
-
-TonalState stores the active harmonic function (scale degree, functional role, and confidence), key/mode distribution, entropy U, and PulseState. The harmonic transition matrix is explicit in GravityParameters; no progression preference is hidden in code.
+TonalState stores the current harmonic-function estimate (scale degree, functional role, and confidence), a key/mode distribution, entropy U, an optional leading-tone or fourth-to-third tendency, and PulseState. A leading-tone tendency is created only when the active mode's seventh degree lies the configured semitone distance below tonic. The harmonic transition matrix is explicit in GravityParameters; no transition preference is hidden in code.
 
 ### 4.5 Metric- and duration-aware stability
 
@@ -398,14 +388,14 @@ The indexed structural token records:
 - melodic contour (-1, 0, +1);
 - exact Rational duration ratio to the preceding event.
 
-The index retains bounded occurrence positions and searches multiple suffix orders up to configured maximum order. Edges are stored and traversed in deterministic order. Maximum nodes, occurrences, order, and retained history are explicit parameters.
+The index retains bounded occurrence positions and searches multiple suffix orders up to configured maximum order. Edges are stored and traversed in deterministic order. Maximum nodes, occurrences, order, and retained history are explicit parameters. The index is rebuilt from the retained history after each observed event.
 
-Diatonic degree sequences are **not stored** in the index. At evaluation time, each candidate match is projected from the original history under every active key/mode hypothesis k. The score is weighted by P(k). This allows a sequence such as C-D-E to match D-E-F as a diatonic transposition even if the chromatic interval pattern differs.
+Diatonic degree sequences are **not stored** in the index. When there is no dominant tonal hypothesis, memory queries the suffix trie directly using the structural tokens. When a dominant key/mode hypothesis exists, the current implementation scans the bounded retained history and projects matching note sequences dynamically under that single dominant hypothesis. It does not yet probability-weight projections over all competing key/mode hypotheses. This lets a sequence match a transposition by scale degree even when its chromatic intervals differ, but the result is conditional on the dominant hypothesis.
 
 Memory evaluates:
 - exact motif recurrence;
 - chromatic transposition: p'_i=p_i+Δ_semi, with Δ_semi != 0;
-- diatonic sequence transposition under active k: deg'_i=deg_i+Δ_deg, with Δ_deg != 0;
+- diatonic sequence transposition under the dominant active k: deg'_i=deg_i+Δ_deg (wrapped within the seven scale degrees), with Δ_deg != 0;
 - contour similarity;
 - exact rhythmic-ratio similarity.
 
@@ -422,7 +412,7 @@ Let Q_rhythm be a bounded similarity from exact Rational duration-ratio distance
 C(x)=c_mE_{motif}+c_cE_{contour}+c_rQ_{rhythm}
 \]
 
-with nonnegative weights c_m, c_c, c_r summing to one. Apply configurable exponential recency decay and minimum motif length/specificity checks. Debug explanations identify the previous occurrence and match type.
+with nonnegative weights c_m, c_c, c_r summing to one. Apply configurable exponential recency decay and minimum motif length. CandidatePrediction exposes the three raw layer scores and their weighted contributions. The current text explanations identify the scoring layer, but do not yet report a motif occurrence index or a detailed match trace.
 
 ## 6. Mechanism 4 — Online deterministic adaptation
 
@@ -435,7 +425,7 @@ Therefore, the actual event must be paired explicitly with the PredictionResult 
 - the first event may be ingested with observe(event), because no preceding forecast exists; this bootstrap overload is valid only for an empty history;
 - subsequent scored events use observe(actual_event, previous_prediction).
 
-PredictionResult contains a context_revision. observe(actual_event, previous_prediction) rejects stale forecasts whose context_revision does not match MusicalContext.revision. Every state-changing hint setter also advances revision. This prevents accidental learning from a prediction made against different history.
+PredictionResult contains a context_revision. observe(actual_event, previous_prediction) rejects stale forecasts whose context_revision does not match MusicalContext.revision. Every state-changing hint setter and reset also advances revision. A reset does not reuse the previous revision, preventing an old forecast receipt from being accepted against a newly bootstrapped context.
 
 The normal online cycle is:
 
@@ -554,12 +544,12 @@ Use bounded deterministic beam search. Beam width, maximum missing events, candi
 Every behavior-defining scalar, weight, tolerance, vocabulary, and search bound is declared in parameters.hpp.
 
 - **LayerWeights:** base Micro, Gravity, Memory weights.
-- **MicroParameters:** directional_weight, step_weight, rhythmic_weight, repetition_step_score, step/leap/return coefficients, inertia attenuation, rhythmic ratio decay, pulse-group completion weight/decay, Rest rhythm/propensity weights and Rest propensity coefficients.
-- **GravityParameters:** stability_weight, resolution_weight, tonal-memory decay, metric evidence weight, prior mass, tonal temperature, harmonic-hint weight, stability base/metric/duration coefficients, harmonic-function transition matrix, pulse-induction controls, phrase-symmetry controls, tension weights, and leap displacement range.
-- **MemoryParameters:** motif/contour/rhythm weights, rhythm_distance_max, recency decay, minimum/maximum motif order, maximum nodes, occurrences, and retained history.
+- **MicroParameters:** directional_weight, step_weight, rhythmic_weight, repetition_step_score, step/leap/return coefficients, recovery-step vocabulary, neutral scores, metric phase tolerance, inertia attenuation, rhythmic ratio decay, pulse-group completion weight/decay, Rest rhythm/propensity weights, recent Rest-pattern window, and Rest propensity coefficients.
+- **GravityParameters:** stability_weight, resolution_weight, tonal-memory decay, metric evidence weight, prior mass, tonal temperature, harmonic-hint weights and compatibility scores, per-degree stability table, in/out-of-scale baselines, duration evidence bounds, metric-accent values/tolerance, harmonic-function transition matrix, tendency thresholds/strengths, pulse-induction controls, compound-pulse grouping size, phrase-symmetry controls, tension weights, and leap displacement range.
+- **MemoryParameters:** motif/contour/rhythm weights, neutral score, rhythm_distance_max, recency decay, minimum/maximum motif order, maximum nodes, occurrences, and retained history.
 - **AdaptationParameters:** adaptation_rate, effective_weight_min, effective_weight_max, pitch/duration/onset surprise decay, and onset time scale.
-- **CandidateGeneratorParameters:** MIDI bounds, ambitus window, non-empty exact duration_vocabulary, Rest/harmonic inclusion, and finite candidate caps.
-- **InfillParameters:** left_boundary_weight, right_boundary_weight, beam width, maximum missing events, and per-step candidate cap.
+- **CandidateGeneratorParameters:** MIDI bounds, ambitus window, fallback pitch, default note velocity, non-empty exact duration_vocabulary, Rest/harmonic inclusion, configurable rest_candidate_fraction, and finite pitch/event caps. The generator prioritizes the current pitch center and HarmonicHint chord/bass pitches, then fills by distance from the center. When Rest generation is enabled, max_event_candidates must be at least two so the generator can reserve capacity for both Notes and Rests.
+- **InfillParameters:** left/right boundary weights, empty/Rest boundary scores, preferred boundary interval, boundary decay, beam width, maximum missing events, and per-step candidate cap.
 - **EngineParameters:** layer weights, scoring_temperature, all sub-parameter structs, Top-K, and optional textual debug explanations.
 
 The default duration vocabulary is expressed in quarter-note beats and contains valid positive canonical rationals, for example: 4, 2, 3/2, 1, 3/4, 1/2, 1/4, 1/3.
@@ -579,33 +569,40 @@ Validation rejects non-finite parameters, invalid ranges, invalid weight sums, i
 
 Automated contract and runtime tests verify:
 - INT64_MIN handling in unsigned_magnitude;
-- Rational normalization, invalid denominator rejection, and checked add/multiply overflow;
+- Rational normalization, invalid denominator rejection, checked add/multiply overflow, and rejection of event-end overflow;
 - rejection of Note MIDI values below 0 or above 127;
 - valid MusicalEvent input with no MeterHint or HarmonicHint;
 - Rest invariants;
 - valid and invalid TonalState distributions, dominant hypothesis, entropy, harmonic function, and pulse state;
 - valid default EngineParameters, including non-empty exact duration vocabulary and feasible adaptation bounds;
-- stale PredictionResult revision rejection at the API contract level;
+- stale and post-reset PredictionResult revision rejection;
+- rejection of empty or event-misaligned per-layer forecast distributions;
 - distinct Forward and Gap result types;
-- Gap candidates carry complete event sequences and exact total duration.
+- Gap candidates carry complete event sequences and exact total duration;
+- candidate caps preserve Rest representation and at least one note when the configured capacity allows it, and reject a one-slot cap when both Notes and Rests are enabled;
+- fallback pitch anchors the generator's ambitus without observed Notes; chord/bass hints receive candidate priority under a tight pitch cap;
+- candidate generation filters events whose exact onset-plus-duration endpoint overflows Rational;
+- compound-meter pulse period follows an equal grouping such as 6/8 {3,3};
+- structural suffix lookup is exercised with Rest-only input;
+- behavior-parameter validation rejects invalid metric accents and pulse tolerances.
 
-The implementation is a deterministic baseline for the public contracts. It is not yet a calibrated musical model, and the latency goal above has not been benchmarked.
+The implementation is a deterministic baseline for the public contracts. The C++ source and tests have been authored, and the CI workflow is configured, but a successful build/test run has not yet been observed. It is not a calibrated musical model, and the latency goal above has not been benchmarked.
 
 
 ## 10. Implementation status and current limits
 
-The initial implementation provides a working C++17 library with three compiled translation units:
+The source tree defines a C++17 library with three translation units; compilation has not yet been confirmed in an executed build:
 
 - exact-time metric grouping and metric accent helpers;
 - finite event candidate generation;
 - Forward prediction, per-layer forecast distributions, explicit surprise updates, bounded-simplex weight adaptation, and exact-duration Gap search.
 
-The tonal estimator evaluates the 84 tonic/mode combinations using sounding pitch classes, duration-weighted evidence, optional chord hints, normalized softmax probabilities, and normalized entropy. The current harmonic-function tracker uses a compact role-transition matrix and explicit leading-tone / fourth-degree tendency targets. It is intentionally deterministic and does not learn hidden parameters.
+The tonal estimator evaluates the 84 tonic/mode combinations using sounding pitch classes, duration-weighted evidence, optional chord hints, normalized softmax probabilities, and normalized entropy. The current harmonic-function tracker uses a compact role-transition matrix and explicit leading-tone / fourth-degree tendency targets. The leading-tone target is gated on the active mode's seventh degree being the configured semitone below tonic. It is intentionally deterministic and does not learn hidden parameters.
 
 Pulse induction evaluates a bounded set of subdivisions of recent inter-onset intervals. Duration and velocity accents contribute to candidate-period scoring. When a meter hint supplies no grouping, the grouping helper applies fixed conventional grouping rules; unusual meters should provide an explicit grouping.
 
-Structural memory is retained in a bounded suffix trie. Motif evaluation checks repeated event-type, interval/contour, and rhythmic patterns against the bounded history, including chromatic and active-key diatonic transposition candidates. The current implementation favors explainability over optimized indexing and has not yet been performance-profiled on long histories.
+Structural memory is retained in a bounded suffix trie. Motif evaluation checks repeated event-type, interval/contour, and rhythmic patterns against the bounded history, including chromatic and active-key diatonic transposition candidates. The current implementation queries the suffix trie for exact structural recurrences. When a dominant tonal hypothesis exists, it also scans the bounded retained history for dynamic key-relative comparisons. Diatonic projection currently uses only the dominant hypothesis, not a probability-weighted combination of all key/mode candidates. This path favors explainability over optimized indexing and has not yet been performance-profiled on long histories.
 
 Gap search enforces the requested rational duration exactly. It explores only the configured duration vocabulary, candidate cap, beam width, and missing-event limit. A budget that cannot be represented by that vocabulary can correctly return no complete candidate; the budget is never silently rounded.
 
-The runtime tests currently verify deterministic repeated forecasts, per-layer probability normalization, forecast revision receipts, surprise bounds, adaptation constraints, and exact-duration infill. They do not measure musical accuracy against a reference corpus. Before using the engine for production transcription or composition, evaluate it on a separate held-out dataset and tune only through explicit parameters.
+The runtime tests are defined to verify deterministic repeated forecasts, per-layer probability normalization, forecast revision receipts, rejection of stale/misaligned forecasts, bounded adaptation, candidate-cap Rest representation, Rest-only suffix indexing, compound-meter pulse, parameter validation, and exact-duration infill. A successful CI run is not yet available, and these tests do not measure musical accuracy against a reference corpus. Before using the engine for production transcription or composition, run the suite on a compiler-enabled environment, then evaluate it on a separate held-out dataset and tune only through explicit parameters.

@@ -1,10 +1,13 @@
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <limits>
 #include <vector>
 
+#include "prediction/candidate_generator.hpp"
 #include "prediction/engine.hpp"
 #include "prediction/rhythm.hpp"
 
@@ -68,7 +71,7 @@ int main() {
 		90U
 	};
 	assert(engine.observe(first_note));
-	assert(engine.context().revision == 2U);
+	assert(engine.context().revision == 3U);
 	assert(is_valid_tonal_state(engine.context().tonal_state));
 
 	const std::uint64_t revision_before_prediction =
@@ -115,6 +118,15 @@ int main() {
 	actual.velocity = static_cast<std::uint8_t>(
 		actual.type == EventType::Note ? 73U : 0U
 	);
+
+	PredictionResult misaligned_forecast = forecast;
+	misaligned_forecast.layer_forecasts.memory.candidates.front()
+		.event.duration = Rational{3, 2};
+	assert(!engine.observe(actual, misaligned_forecast));
+	PredictionResult empty_layer_forecast = forecast;
+	empty_layer_forecast.layer_forecasts.gravity.candidates.clear();
+	assert(!engine.observe(actual, empty_layer_forecast));
+
 	assert(engine.observe(actual, forecast));
 	assert(engine.context().revision == revision_before_prediction + 1U);
 	assert(engine.context().has_last_surprise);
@@ -232,8 +244,245 @@ int main() {
 	}
 	assert(constructor_rejected_invalid_parameters);
 
+	// A constrained candidate cap must still leave room for a Rest.
+	CandidateGeneratorParameters constrained_candidates =
+		parameters.candidates;
+	constrained_candidates.max_event_candidates = 4U;
+	constrained_candidates.max_pitch_candidates = 4U;
+	CandidateGenerator constrained_generator(constrained_candidates);
+	MusicalContext generation_context;
+	generation_context.history.push_back(first_note);
+	const CandidateGenerationResult constrained_result =
+		constrained_generator.generate_next(
+			generation_context,
+			Rational{1, 1}
+		);
+	assert(constrained_result.candidates.size() == 4U);
+	bool contains_rest = false;
+	bool contains_center_note = false;
+	for (const MusicalEvent& event : constrained_result.candidates) {
+		contains_rest = contains_rest || event.type == EventType::Rest;
+		contains_center_note = contains_center_note ||
+			(event.type == EventType::Note &&
+				event.midi_pitch.has_value() &&
+				*event.midi_pitch == 60);
+	}
+	assert(contains_rest);
+	assert(contains_center_note);
+
+	// Without sounding history, the fallback pitch anchors the finite range.
+	CandidateGeneratorParameters fallback_parameters =
+		parameters.candidates;
+	fallback_parameters.midi_min = 40;
+	fallback_parameters.midi_max = 90;
+	fallback_parameters.fallback_pitch = 72;
+	fallback_parameters.pitch_window_below = 2U;
+	fallback_parameters.pitch_window_above = 3U;
+	fallback_parameters.max_pitch_candidates = 6U;
+	fallback_parameters.max_event_candidates = 48U;
+	fallback_parameters.include_rests = false;
+	fallback_parameters.default_note_velocity = 105U;
+	CandidateGenerator fallback_generator(fallback_parameters);
+	const CandidateGenerationResult fallback_result =
+		fallback_generator.generate_next(
+			MusicalContext{},
+			Rational{0, 1}
+		);
+	std::vector<std::int16_t> fallback_pitches;
+	for (const MusicalEvent& event : fallback_result.candidates) {
+		assert(event.type == EventType::Note);
+		assert(event.velocity == 105U);
+		if (std::find(
+			fallback_pitches.begin(),
+			fallback_pitches.end(),
+			*event.midi_pitch
+		) == fallback_pitches.end()) {
+			fallback_pitches.push_back(*event.midi_pitch);
+		}
+	}
+	assert(fallback_pitches.size() == 6U);
+	assert(std::find(
+		fallback_pitches.begin(),
+		fallback_pitches.end(),
+		72
+	) != fallback_pitches.end());
+	for (const std::int16_t pitch : fallback_pitches) {
+		assert(pitch >= 70 && pitch <= 75);
+	}
+
+	// Chord tones retain priority when the pitch-candidate cap is tight.
+	CandidateGeneratorParameters harmonic_parameters =
+		parameters.candidates;
+	harmonic_parameters.max_pitch_candidates = 3U;
+	harmonic_parameters.max_event_candidates = 24U;
+	harmonic_parameters.include_rests = false;
+	CandidateGenerator harmonic_generator(harmonic_parameters);
+	MusicalContext harmonic_context;
+	harmonic_context.history.push_back(MusicalEvent{
+		EventType::Note,
+		std::optional<std::int16_t>{72},
+		Rational{0, 1},
+		Rational{1, 1},
+		90U
+	});
+	harmonic_context.harmonic_hint = HarmonicHint{
+		std::vector<std::int16_t>{60, 64, 67},
+		std::nullopt,
+		1.0
+	};
+	const CandidateGenerationResult harmonic_result =
+		harmonic_generator.generate_next(
+			harmonic_context,
+			Rational{1, 1}
+		);
+	std::vector<std::int16_t> harmonic_pitches;
+	for (const MusicalEvent& event : harmonic_result.candidates) {
+		if (std::find(
+			harmonic_pitches.begin(),
+			harmonic_pitches.end(),
+			*event.midi_pitch
+		) == harmonic_pitches.end()) {
+			harmonic_pitches.push_back(*event.midi_pitch);
+		}
+	}
+	assert(harmonic_pitches.size() == 3U);
+	assert(std::find(
+		harmonic_pitches.begin(),
+		harmonic_pitches.end(),
+		72
+	) != harmonic_pitches.end());
+	assert(std::find(
+		harmonic_pitches.begin(),
+		harmonic_pitches.end(),
+		60
+	) != harmonic_pitches.end());
+	assert(std::find(
+		harmonic_pitches.begin(),
+		harmonic_pitches.end(),
+		64
+	) != harmonic_pitches.end());
+
+	// Invalid event endpoints are filtered by candidate generation.
+	CandidateGeneratorParameters endpoint_parameters =
+		parameters.candidates;
+	endpoint_parameters.include_rests = false;
+	CandidateGenerator endpoint_generator(endpoint_parameters);
+	MusicalContext endpoint_context;
+	const std::int64_t max_time =
+		std::numeric_limits<std::int64_t>::max();
+	const MusicalEvent last_representable_event{
+		EventType::Note,
+		std::optional<std::int16_t>{60},
+		Rational{max_time - 1, 1},
+		Rational{1, 1},
+		90U
+	};
+	assert(is_valid_event(last_representable_event));
+	endpoint_context.history.push_back(last_representable_event);
+	const CandidateGenerationResult endpoint_result =
+		endpoint_generator.generate_next(
+			endpoint_context,
+			Rational{max_time, 1}
+		);
+	assert(endpoint_result.candidates.empty());
+
+	// Rest-only input exercises structural suffix lookup without a tonal key.
+	PredictionEngine rest_engine(parameters);
+	const MusicalEvent first_rest{
+		EventType::Rest,
+		std::nullopt,
+		Rational{0, 1},
+		Rational{1, 1},
+		0U
+	};
+	assert(rest_engine.observe(first_rest));
+	const PredictionResult rest_forecast_one =
+		rest_engine.predict_next();
+	const MusicalEvent second_rest{
+		EventType::Rest,
+		std::nullopt,
+		Rational{1, 1},
+		Rational{1, 1},
+		0U
+	};
+	assert(rest_engine.observe(second_rest, rest_forecast_one));
+	const PredictionResult rest_forecast_two =
+		rest_engine.predict_next();
+	const MusicalEvent third_rest{
+		EventType::Rest,
+		std::nullopt,
+		Rational{2, 1},
+		Rational{1, 1},
+		0U
+	};
+	assert(rest_engine.observe(third_rest, rest_forecast_two));
+	const PredictionResult rest_forecast_three =
+		rest_engine.predict_next();
+	const MusicalEvent fourth_rest{
+		EventType::Rest,
+		std::nullopt,
+		Rational{3, 1},
+		Rational{1, 1},
+		0U
+	};
+	assert(rest_engine.observe(fourth_rest, rest_forecast_three));
+	assert(rest_engine.context().structural_memory
+		.suffix_index.indexed_event_count == 4U);
+	assert(rest_engine.context().structural_memory
+		.suffix_index.nodes.size() > 1U);
+	const PredictionResult rest_suffix_forecast =
+		rest_engine.predict_next();
+	assert(!rest_suffix_forecast.layer_forecasts.memory
+		.candidates.empty());
+
+	PredictionEngine compound_meter_engine(parameters);
+	assert(compound_meter_engine.set_meter_hint(
+		std::optional<MeterHint>{MeterHint{6U, 8U, {3U, 3U}}}
+	));
+	assert(compound_meter_engine.observe(first_note));
+	assert(compound_meter_engine.context().tonal_state
+		.pulse_state.beat_period.has_value());
+	assert(rational_equal(
+		*compound_meter_engine.context().tonal_state
+			.pulse_state.beat_period,
+		Rational{3, 2}
+	));
+
+	EngineParameters invalid_pulse_parameters = parameters;
+	invalid_pulse_parameters.gravity.pulse.minimum_ioi_match_tolerance =
+		0.0;
+	bool invalid_pulse_rejected = false;
+	try {
+		PredictionEngine invalid_pulse_engine(
+			invalid_pulse_parameters
+		);
+		(void)invalid_pulse_engine;
+	} catch (const std::invalid_argument&) {
+		invalid_pulse_rejected = true;
+	}
+	assert(invalid_pulse_rejected);
+
+	EngineParameters invalid_metric_parameters = parameters;
+	invalid_metric_parameters.gravity.metric_accent.group_start = 1.5;
+	bool invalid_metric_rejected = false;
+	try {
+		PredictionEngine invalid_metric_engine(
+			invalid_metric_parameters
+		);
+		(void)invalid_metric_engine;
+	} catch (const std::invalid_argument&) {
+		invalid_metric_rejected = true;
+	}
+	assert(invalid_metric_rejected);
+
+	const PredictionResult before_reset = engine.predict_next();
+	const std::uint64_t revision_before_reset =
+		engine.context().revision;
 	engine.reset();
+	assert(engine.context().revision == revision_before_reset + 1U);
 	assert(engine.context().history.empty());
+	assert(engine.observe(first_note));
+	assert(!engine.observe(actual, before_reset));
 	assert(!engine.context().has_last_surprise);
 	assert(within_adaptation_bounds(
 		engine.context().effective_weights,
