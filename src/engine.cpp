@@ -620,6 +620,11 @@ TonalState infer_tonal_state(
 	Rational end = next_onset_of(history);
 	rational_to_double(end, current_time);
 
+	MusicalContext evidence_context;
+	evidence_context.meter_hint = meter_hint;
+	evidence_context.harmonic_hint = harmonic_hint;
+	evidence_context.tonal_state = state;
+
 	const double log_key_count = std::log(84.0);
 	std::vector<double> evidence;
 	evidence.reserve(84U);
@@ -643,12 +648,7 @@ TonalState infer_tonal_state(
 					current_time - onset
 				);
 				const double accent = event_accent(
-					MusicalContext{
-						{},
-						meter_hint,
-						harmonic_hint,
-						state
-					},
+					evidence_context,
 					*event,
 					parameters
 				);
