@@ -1,7 +1,7 @@
 # Deterministic Musical Prediction Core
 ## Architecture Proposal — v0.3
 
-**Status:** Initial C++17 implementation and test suite authored; CI workflow configured, execution not yet verified.  
+**Status:** C++17 implementation and contract/runtime tests complete; GitHub Actions build and tests passed with both GCC and Clang on 2026-12-06.  
 **Language:** C++17, standard library only.  
 **Core input:** Sound-event sequence plus exact musical time.  
 **Modes:** Forward real-time prediction and bounded Gap / Infill.  
@@ -169,7 +169,7 @@ V(p)=
 \end{cases}
 \]
 
-S contains one- or two-semitone reverse steps. When active tonal hypotheses are available, use pitch-class scale adjacency under those hypotheses; otherwise use the configured one- and two-semitone fallback. The set is finite and deterministic.
+S is the configured finite vocabulary of reverse-step sizes in semitones (default: one and two). It is applied directly to MIDI pitch distance; the current recovery term is not yet mode-aware.
 
 Combine inertia and compensation using disjoint support:
 
@@ -533,7 +533,7 @@ M_{gap}=\frac{1}{B}\sum_i\operatorname{dur}(x_i)M(x_i)
 
 and equivalently for Gravity, Memory, and each weighted contribution.
 
-Boundary terms are reported separately and added to raw_score using explicit left_boundary_weight and right_boundary_weight. They must not be falsely attributed to one of the three layers.
+Boundary terms are reported separately and combined using left_boundary_weight and right_boundary_weight after normalization by their sum. They are added to raw_score and must not be falsely attributed to one of the three layers.
 
 All duration sums and ratios are formed with checked Rational arithmetic before conversion to floating point for scoring. Splitting one event into multiple equivalent shorter events must not automatically improve the score.
 
@@ -586,12 +586,12 @@ Automated contract and runtime tests verify:
 - structural suffix lookup is exercised with Rest-only input;
 - behavior-parameter validation rejects invalid metric accents and pulse tolerances.
 
-The implementation is a deterministic baseline for the public contracts. The C++ source and tests have been authored, and the CI workflow is configured, but a successful build/test run has not yet been observed. It is not a calibrated musical model, and the latency goal above has not been benchmarked.
+The implementation is a deterministic baseline for the public contracts. GCC and Clang have both built the library with -Wall -Wextra -Wpedantic -Wconversion -Werror, and both CTest suites passed (2/2 tests per compiler) in GitHub Actions on 2026-12-06. It is not a calibrated musical model, and the latency goal above has not been benchmarked.
 
 
 ## 10. Implementation status and current limits
 
-The source tree defines a C++17 library with three translation units; compilation has not yet been confirmed in an executed build:
+The C++17 library has three compiled translation units. GCC and Clang CI builds and tests completed successfully:
 
 - exact-time metric grouping and metric accent helpers;
 - finite event candidate generation;
@@ -601,8 +601,8 @@ The tonal estimator evaluates the 84 tonic/mode combinations using sounding pitc
 
 Pulse induction evaluates a bounded set of subdivisions of recent inter-onset intervals. Duration and velocity accents contribute to candidate-period scoring. When a meter hint supplies no grouping, the grouping helper applies fixed conventional grouping rules; unusual meters should provide an explicit grouping.
 
-Structural memory is retained in a bounded suffix trie. Motif evaluation checks repeated event-type, interval/contour, and rhythmic patterns against the bounded history, including chromatic and active-key diatonic transposition candidates. The current implementation queries the suffix trie for exact structural recurrences. When a dominant tonal hypothesis exists, it also scans the bounded retained history for dynamic key-relative comparisons. Diatonic projection currently uses only the dominant hypothesis, not a probability-weighted combination of all key/mode candidates. This path favors explainability over optimized indexing and has not yet been performance-profiled on long histories.
+Structural memory is retained in a bounded suffix trie. Motif evaluation checks repeated event-type, interval/contour, and rhythmic patterns against the bounded history, including chromatic and active-key diatonic transposition candidates. The current implementation queries the suffix trie for exact structural recurrences. It also scans the bounded retained history to detect chromatic and dynamic key-relative matches. Diatonic projection currently uses only the dominant hypothesis, not a probability-weighted combination of all key/mode candidates. This path favors explainability over optimized indexing and has not yet been performance-profiled on long histories.
 
 Gap search enforces the requested rational duration exactly. It explores only the configured duration vocabulary, candidate cap, beam width, and missing-event limit. A budget that cannot be represented by that vocabulary can correctly return no complete candidate; the budget is never silently rounded.
 
-The runtime tests are defined to verify deterministic repeated forecasts, per-layer probability normalization, forecast revision receipts, rejection of stale/misaligned forecasts, bounded adaptation, candidate-cap Rest representation, Rest-only suffix indexing, compound-meter pulse, parameter validation, and exact-duration infill. A successful CI run is not yet available, and these tests do not measure musical accuracy against a reference corpus. Before using the engine for production transcription or composition, run the suite on a compiler-enabled environment, then evaluate it on a separate held-out dataset and tune only through explicit parameters.
+The runtime tests verify deterministic repeated forecasts, per-layer probability normalization, forecast revision receipts, rejection of stale/misaligned forecasts, bounded adaptation, candidate-cap Note/Rest representation, fallback-pitch and harmonic-tone prioritization, Rest-only suffix indexing, compound-meter pulse, parameter validation, event-end overflow filtering, and exact-duration infill. The tests do not measure musical accuracy against a reference corpus. Before using the engine for production transcription or composition, evaluate it on a separate held-out dataset and tune only through explicit parameters.
