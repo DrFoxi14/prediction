@@ -219,6 +219,12 @@ int main() {
 		HarmonyRole::Dominant,
 		0.85
 	};
+	tonal_state.tendency = TendencyState{
+		true,
+		std::optional<std::uint8_t>{0},
+		std::optional<std::uint8_t>{1},
+		0.80
+	};
 	tonal_state.pulse_state.beat_period = Rational{1, 1};
 	tonal_state.pulse_state.phase = Rational{0, 1};
 	tonal_state.pulse_state.confidence = 0.80;
@@ -228,7 +234,12 @@ int main() {
 	tonal_state.pulse_state.phase_unknown = false;
 
 	assert(is_valid_tonal_state(tonal_state));
+	assert(is_valid_tendency_state(tonal_state.tendency));
 	assert(KeyHypothesisLess{}(c_ionian, a_aeolian));
+
+	TonalState invalid_tendency = tonal_state;
+	invalid_tendency.tendency.strength = 1.5;
+	assert(!is_valid_tonal_state(invalid_tendency));
 
 	TonalState invalid_tonal_state = tonal_state;
 	invalid_tonal_state.distribution[0].probability = 0.20;

@@ -59,12 +59,20 @@ struct PulseState {
 	bool phase_unknown = true;
 };
 
+struct TendencyState {
+	bool active = false;
+	std::optional<std::uint8_t> target_pitch_class;
+	std::optional<std::uint8_t> target_scale_degree;
+	double strength = 0.0;
+};
+
 struct TonalState {
 	std::vector<TonalHypothesisProbability> distribution;
 	std::optional<KeyHypothesis> dominant_hypothesis;
 	double entropy = 1.0;
 
 	HarmonicFunctionState harmonic_function;
+	TendencyState tendency;
 	PulseState pulse_state;
 };
 
@@ -145,11 +153,31 @@ inline bool is_valid_harmonic_function(
 			state.role == HarmonyRole::Unknown);
 }
 
+inline bool is_valid_tendency_state(
+	const TendencyState& state
+) noexcept {
+	if (!std::isfinite(state.strength) ||
+		state.strength < 0.0 ||
+		state.strength > 1.0 ||
+		(state.target_pitch_class.has_value() &&
+			*state.target_pitch_class >= 12) ||
+		(state.target_scale_degree.has_value() &&
+			(*state.target_scale_degree == 0 ||
+				*state.target_scale_degree > 7))) {
+		return false;
+	}
+	return !state.active ||
+		(state.strength > 0.0 &&
+			(state.target_pitch_class.has_value() ||
+				state.target_scale_degree.has_value()));
+}
+
 inline bool is_valid_tonal_state(const TonalState& state) noexcept {
 	if (!std::isfinite(state.entropy) ||
 		state.entropy < 0.0 ||
 		state.entropy > 1.0 ||
 		!is_valid_harmonic_function(state.harmonic_function) ||
+		!is_valid_tendency_state(state.tendency) ||
 		!is_valid_pulse_state(state.pulse_state)) {
 		return false;
 	}

@@ -1,7 +1,7 @@
 # Deterministic Musical Prediction Core
 ## Architecture Proposal — v0.3
 
-**Status:** Revised core boundary and public contracts; no source implementation is included.  
+**Status:** Initial C++17 implementation with contract tests, runtime tests, and CI.  
 **Language:** C++17, standard library only.  
 **Core input:** Sound-event sequence plus exact musical time.  
 **Modes:** Forward real-time prediction and bounded Gap / Infill.  
@@ -577,7 +577,7 @@ Validation rejects non-finite parameters, invalid ranges, invalid weight sums, i
 - Forward target below 1 ms per step is a benchmark goal, not a hardware-independent guarantee.
 - Benchmark p50, p95, and p99 with hardware, compiler, flags, history size, and candidate count recorded.
 
-Contract tests before .cpp implementation must verify:
+Automated contract and runtime tests verify:
 - INT64_MIN handling in unsigned_magnitude;
 - Rational normalization, invalid denominator rejection, and checked add/multiply overflow;
 - rejection of Note MIDI values below 0 or above 127;
@@ -589,4 +589,23 @@ Contract tests before .cpp implementation must verify:
 - distinct Forward and Gap result types;
 - Gap candidates carry complete event sequences and exact total duration.
 
-No .cpp implementation is included in this architecture revision.
+The implementation is a deterministic baseline for the public contracts. It is not yet a calibrated musical model, and the latency goal above has not been benchmarked.
+
+
+## 10. Implementation status and current limits
+
+The initial implementation provides a working C++17 library with three compiled translation units:
+
+- exact-time metric grouping and metric accent helpers;
+- finite event candidate generation;
+- Forward prediction, per-layer forecast distributions, explicit surprise updates, bounded-simplex weight adaptation, and exact-duration Gap search.
+
+The tonal estimator evaluates the 84 tonic/mode combinations using sounding pitch classes, duration-weighted evidence, optional chord hints, normalized softmax probabilities, and normalized entropy. The current harmonic-function tracker uses a compact role-transition matrix and explicit leading-tone / fourth-degree tendency targets. It is intentionally deterministic and does not learn hidden parameters.
+
+Pulse induction evaluates a bounded set of subdivisions of recent inter-onset intervals. Duration and velocity accents contribute to candidate-period scoring. When a meter hint supplies no grouping, the grouping helper applies fixed conventional grouping rules; unusual meters should provide an explicit grouping.
+
+Structural memory is retained in a bounded suffix trie. Motif evaluation checks repeated event-type, interval/contour, and rhythmic patterns against the bounded history, including chromatic and active-key diatonic transposition candidates. The current implementation favors explainability over optimized indexing and has not yet been performance-profiled on long histories.
+
+Gap search enforces the requested rational duration exactly. It explores only the configured duration vocabulary, candidate cap, beam width, and missing-event limit. A budget that cannot be represented by that vocabulary can correctly return no complete candidate; the budget is never silently rounded.
+
+The runtime tests currently verify deterministic repeated forecasts, per-layer probability normalization, forecast revision receipts, surprise bounds, adaptation constraints, and exact-duration infill. They do not measure musical accuracy against a reference corpus. Before using the engine for production transcription or composition, evaluate it on a separate held-out dataset and tune only through explicit parameters.
