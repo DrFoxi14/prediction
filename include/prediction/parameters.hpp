@@ -288,19 +288,19 @@ inline bool is_valid_engine_parameters(
 	}
 
 	for (const auto& row : gravity.harmonic_transition_weights) {
-		const double row_sum =
-			row[0] + row[1] + row[2] + row[3];
-
-		if (!std::isfinite(row_sum) ||
-			std::abs(row_sum - 1.0) >
-				parameter_weight_tolerance) {
-			return false;
-		}
+		double row_sum = 0.0;
 
 		for (const double value : row) {
 			if (!detail::finite_unit_interval(value)) {
 				return false;
 			}
+			row_sum += value;
+		}
+
+		if (!std::isfinite(row_sum) ||
+			std::abs(row_sum - 1.0) >
+				parameter_weight_tolerance) {
+			return false;
 		}
 	}
 

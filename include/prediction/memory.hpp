@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <vector>
@@ -66,7 +67,8 @@ struct SuffixNode {
 };
 
 struct MultiOrderSuffixMatcher {
-	std::vector<SuffixNode> nodes = std::vector<SuffixNode>(1);
+	std::vector<SuffixNode> nodes =
+		std::vector<SuffixNode>(std::size_t{1});
 	std::uint32_t indexed_event_count = 0;
 };
 
