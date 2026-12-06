@@ -31,9 +31,9 @@ using prediction::Rational;
 
 constexpr std::uint64_t split_modulus = 5U;
 constexpr std::uint64_t test_fold = 0U;
-constexpr std::size_t duration_vocabulary_limit = 12U;
-constexpr std::size_t ablation_song_limit = 24U;
-constexpr std::size_t infill_song_limit = 36U;
+constexpr std::size_t duration_vocabulary_limit = 8U;
+constexpr std::size_t ablation_song_limit = 12U;
+constexpr std::size_t infill_song_limit = 12U;
 constexpr double probability_floor = 1.0e-12;
 
 struct Melody {
@@ -628,18 +628,18 @@ EngineParameters make_parameters(
 	parameters.candidates.pitch_window_below = 12U;
 	parameters.candidates.pitch_window_above = 12U;
 	parameters.candidates.duration_vocabulary = durations;
-	parameters.candidates.max_pitch_candidates = 25U;
-	parameters.candidates.max_event_candidates = 512U;
+	parameters.candidates.max_pitch_candidates = 12U;
+	parameters.candidates.max_event_candidates = 128U;
 	parameters.candidates.rest_candidate_fraction = 0.25;
 
-	parameters.memory.max_history_events = 256U;
-	parameters.memory.max_motif_order = 6U;
-	parameters.memory.max_occurrences_per_node = 32U;
-	parameters.memory.max_suffix_nodes = 8192U;
+	parameters.memory.max_history_events = 96U;
+	parameters.memory.max_motif_order = 4U;
+	parameters.memory.max_occurrences_per_node = 16U;
+	parameters.memory.max_suffix_nodes = 4096U;
 
-	parameters.infill.beam_width = 24U;
+	parameters.infill.beam_width = 8U;
 	parameters.infill.max_missing_events = 3U;
-	parameters.infill.max_candidates_per_step = 32U;
+	parameters.infill.max_candidates_per_step = 8U;
 
 	if (variant == "full-adaptive") {
 		// Keep repository defaults, including online adaptation.
@@ -679,6 +679,9 @@ void evaluate_online(
 			continue;
 		}
 
+		std::cout << "prequential melody " << melody.id
+			<< " (" << melody.events.size() << " events)\n"
+			<< std::flush;
 		for (std::size_t index = 1U;
 			index < melody.events.size();
 			++index) {
@@ -893,8 +896,13 @@ void write_markdown_report(
 	output << "| Training pitch range | " << minimum_pitch
 		<< " to " << maximum_pitch << " MIDI |\n";
 	output << "| Candidate pitch window | +/-12 semitones from last note |\n";
+	output << "| Maximum pitch candidates | 12 |\n";
+	output << "| Maximum event candidates | 128 |\n";
 	output << "| Top-K | 5 |\n";
-	output << "| Memory history/order | 256 events / maximum order 6 |\n\n";
+	output << "| Memory history/order | 96 events / maximum order 4 |\n";
+	output << "| Frozen-weight ablation sample | up to 12 test melodies |\n";
+	output << "| Infill sample | up to 12 test melodies |\n";
+	output << "| Infill beam / candidates per expansion | 8 / 8 |\n\n";
 
 	output << "Duration vocabulary (quarter-note beats): ";
 	for (std::size_t index = 0U;
@@ -942,6 +950,7 @@ void write_markdown_report(
 	output << "\n| Hidden events | " << infill_metrics.total_hidden_events << " |\n";
 	output << "\n## Interpretation and limitations\n\n";
 	output << "- This is a symbolic monophonic melody benchmark, not an audio transcription benchmark and not a polyphonic piano benchmark.\n";
+	output << "- The benchmark intentionally uses a bounded operating point: up to 12 pitch candidates, 128 event candidates, 8 training-derived durations, a 96-event/4-order memory window, and an 8-wide Infill beam. These caps keep the run practical and are not the predictor's maximum-capacity configuration.\n";
 	output << "- JSMel provides separate pitch and duration text sequences for its monophonic main melodies. The public release contains 547 public-domain compositions; dataset metadata and symbolic encodings are distributed under CC BY-NC 4.0.\n";
 	output << "- The Zenodo record describes 547 public-domain melodies. The report evaluates only complete, parseable pitch/duration pairs actually present in the pinned archives; it does not invent the difference if the deposited files are incomplete.\n";
 	output << "- The benchmark derives its duration vocabulary and pitch range from the training split only. Test melodies do not influence these candidate-generation parameters.\n";
@@ -1165,6 +1174,13 @@ int main(int argc, char** argv) {
 			duration_vocabulary.push_back(item.first);
 		}
 
+		std::cout << "Loaded " << melodies.size()
+			<< " complete melodies; train=" << training.size()
+			<< ", test=" << testing.size()
+			<< ", training events=" << training_events
+			<< ", test events=" << testing_events
+			<< "\nStarting full adaptive prequential evaluation.\n"
+			<< std::flush;
 		const EngineParameters full_parameters = make_parameters(
 			duration_vocabulary,
 			minimum_pitch,
@@ -1187,6 +1203,8 @@ int main(int argc, char** argv) {
 				return fnv1a(left.id) < fnv1a(right.id);
 			}
 		);
+		std::cout << "Full adaptive evaluation complete; starting frozen-weight ablations.\n"
+			<< std::flush;
 		std::vector<Melody> ablation_sample = testing;
 		if (ablation_sample.size() > ablation_song_limit) {
 			ablation_sample.resize(ablation_song_limit);
@@ -1215,6 +1233,8 @@ int main(int argc, char** argv) {
 			ablations.push_back({variant, metrics});
 		}
 
+		std::cout << "Ablations complete; starting exact-budget Infill evaluation.\n"
+			<< std::flush;
 		const EngineParameters infill_parameters = make_parameters(
 			duration_vocabulary,
 			minimum_pitch,

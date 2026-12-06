@@ -53,9 +53,12 @@ Only aggregate metrics are included in the benchmark report.
 - Micro, Gravity, and Memory distributions are ranked independently.
 - Frozen-weight ablations compare the full static model with each layer removed
   on the same deterministic 24-melody test subset.
-- Gap/Infill is measured on up to 36 test melodies using one deterministic
+- Gap/Infill is measured on up to 12 test melodies using one deterministic
   contiguous gap of one to three events per melody and the exact sum of hidden
   durations as the budget.
+- The initial operating point is deliberately bounded: 12 pitch candidates,
+  128 event candidates, up to 8 durations, 96 retained history events, and an
+  8-wide Infill beam. The benchmark report repeats these limits.
 
 No titles, lyrics, scores, or melody data are copied into the report or the
 repository. The report contains only aggregate statistics and dataset
