@@ -167,7 +167,7 @@ def main() -> int:
     }
     summary_path = output_dir / "jsmel-ingest-summary.json"
     summary_path.write_text(
-        json.dumps(summary, indent=2) + "\\n",
+        json.dumps(summary, indent=2) + "\n",
         encoding="utf-8",
     )
     print(json.dumps(summary, indent=2))

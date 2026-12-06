@@ -1,0 +1,172 @@
+{
+  "dataset": "JSMel public-domain melody subset v2",
+  "doi": "10.5281/zenodo.20078158",
+  "benchmark": {
+    "implementation_commit": "cab986d97edfe6209c2df31469b76d84c3b292ee",
+    "workflow_run_id": 47691274532,
+    "workflow_url": "https://github.com/DrFoxi14/prediction/actions/runs/47691274532",
+    "completed_at_utc": "2026-12-06T19:26:12Z",
+    "build": "Release, GCC 15.2.0, strict warnings",
+    "ctest": "2/2 passed"
+  },
+  "dataset_inventory": {
+    "record_declared_melodies": 547,
+    "pitch_files_found": 545,
+    "duration_files_found": 545,
+    "complete_pitch_duration_pairs_available": 544,
+    "complete_pairs_parsed": 544,
+    "pitch_files_without_duration_files": 1,
+    "duration_files_without_pitch_files": 1,
+    "record_to_complete_pair_shortfall": 3,
+    "verified_zip_archives": 17,
+    "archive_checksum": "MD5 checksums published by Zenodo; all 17 verified",
+    "license": "CC BY-NC 4.0; only released public-domain melody subset evaluated"
+  },
+  "split": {
+    "method": "FNV-1a(melody_id) modulo 5; fold 0 test",
+    "train_melodies": 433,
+    "test_melodies": 111,
+    "train_events": 28779,
+    "test_events": 7592,
+    "prequential_predictions": 7481
+  },
+  "operating_point": {
+    "top_k": 5,
+    "pitch_candidate_limit": 12,
+    "event_candidate_limit": 128,
+    "duration_vocabulary_size": 8,
+    "duration_vocabulary_quarter_beats": [
+      "1/2",
+      "1/1",
+      "1/4",
+      "3/4",
+      "3/2",
+      "2/1",
+      "333/1000",
+      "3/1"
+    ],
+    "training_pitch_range_midi": [
+      55,
+      79
+    ],
+    "pitch_window_semitones": 12,
+    "history_limit_events": 96,
+    "memory_max_order": 4,
+    "ablation_test_melodies": 12,
+    "infill_test_melodies": 12,
+    "infill_beam_width": 8,
+    "infill_candidates_per_expansion": 8
+  },
+  "full_adaptive_prequential": {
+    "samples": 7481,
+    "candidate_coverage": 0.96390857,
+    "exact_hit_at_1": 0.10292742,
+    "exact_hit_at_5": 0.24060954,
+    "mrr_at_5": 0.15003119,
+    "pitch_hit_at_1": 0.2108,
+    "pitch_hit_at_5": 0.3231,
+    "duration_hit_at_1": 0.501
+  },
+  "layers": {
+    "micro": {
+      "samples": 7481,
+      "coverage": 0.96390857,
+      "hit_at_1": 0.02726908,
+      "hit_at_5": 0.09838257,
+      "mrr": 0.07607684,
+      "nll": 5.676
+    },
+    "gravity": {
+      "samples": 7481,
+      "coverage": 0.96390857,
+      "hit_at_1": 0.06322684,
+      "hit_at_5": 0.08301029,
+      "mrr": 0.10323336,
+      "nll": 5.3206
+    },
+    "memory": {
+      "samples": 7481,
+      "coverage": 0.96390857,
+      "hit_at_1": 0.23633204,
+      "hit_at_5": 0.32883304,
+      "mrr": 0.30676535,
+      "nll": 5.1404
+    }
+  },
+  "paired_ablation": {
+    "samples_per_variant": 940,
+    "variants": [
+      {
+        "name": "full-static",
+        "candidate_coverage": 0.93404255,
+        "exact_hit_at_1": 0.11914894,
+        "exact_hit_at_5": 0.24255319,
+        "mrr_at_5": 0.1612,
+        "pitch_hit_at_1": 0.2348,
+        "pitch_hit_at_5": 0.331,
+        "duration_hit_at_1": 0.5138
+      },
+      {
+        "name": "full-adaptive-subset",
+        "candidate_coverage": 0.93404255,
+        "exact_hit_at_1": 0.12021277,
+        "exact_hit_at_5": 0.24361702,
+        "mrr_at_5": 0.1622,
+        "pitch_hit_at_1": 0.2348,
+        "pitch_hit_at_5": 0.3333,
+        "duration_hit_at_1": 0.5138
+      },
+      {
+        "name": "no-micro",
+        "candidate_coverage": 0.93404255,
+        "exact_hit_at_1": 0.1,
+        "exact_hit_at_5": 0.24148936,
+        "mrr_at_5": 0.1535,
+        "pitch_hit_at_1": 0.2062,
+        "pitch_hit_at_5": 0.2829,
+        "duration_hit_at_1": 0.3213
+      },
+      {
+        "name": "no-gravity",
+        "candidate_coverage": 0.93404255,
+        "exact_hit_at_1": 0.09787234,
+        "exact_hit_at_5": 0.21276596,
+        "mrr_at_5": 0.1407,
+        "pitch_hit_at_1": 0.1867,
+        "pitch_hit_at_5": 0.3162,
+        "duration_hit_at_1": 0.5266
+      },
+      {
+        "name": "no-memory",
+        "candidate_coverage": 0.93404255,
+        "exact_hit_at_1": 0.07978723,
+        "exact_hit_at_5": 0.17765957,
+        "mrr_at_5": 0.1125,
+        "pitch_hit_at_1": 0.1879,
+        "pitch_hit_at_5": 0.3253,
+        "duration_hit_at_1": 0.5213
+      }
+    ],
+    "adaptation_delta_percentage_points": {
+      "exact_hit_at_1": 0.106383,
+      "exact_hit_at_5": 0.106383,
+      "mrr_at_5": 0.1
+    },
+    "interpretation": "The adaptive version produced one additional exact Hit@1 and one additional exact Hit@5 on the same 940-step subset; this is a small positive difference, not strong evidence of a material gain."
+  },
+  "infill": {
+    "attempts": 12,
+    "total_hidden_events": 21,
+    "exact_duration_budget_completed": 1,
+    "search_truncated_fraction": 1,
+    "exact_sequence_hit_at_1": 0.08333333,
+    "exact_sequence_hit_at_5": 0.16666667,
+    "note": "Every search reached a configured candidate or beam pruning cap."
+  },
+  "limitations": [
+    "One deterministic 80/20 split; no confidence intervals or repeated folds.",
+    "Symbolic monophonic melody benchmark only; not audio transcription or polyphonic piano.",
+    "Infill hit rates are based on only 12 gaps and every search reached a pruning cap.",
+    "The archived source contains 544 complete pairs, not all 547 melodies described by the Zenodo record."
+  ]
+}

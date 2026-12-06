@@ -41,6 +41,16 @@ struct Melody {
 	std::vector<MusicalEvent> events;
 };
 
+struct DatasetInventory {
+	std::uint64_t record_declared = 547U;
+	std::uint64_t pitch_files_found = 0U;
+	std::uint64_t duration_files_found = 0U;
+	std::uint64_t complete_pairs_available = 0U;
+	std::uint64_t missing_pitch_pairs = 0U;
+	std::uint64_t missing_duration_pairs = 0U;
+	std::uint64_t archives_verified = 0U;
+};
+
 bool same_sequence(
 	const std::vector<MusicalEvent>& left,
 	const std::vector<MusicalEvent>& right
@@ -862,6 +872,7 @@ void write_markdown_report(
 	std::size_t train_songs,
 	std::size_t test_songs,
 	std::uint64_t rejected_files,
+	const DatasetInventory& inventory,
 	std::size_t train_events,
 	std::size_t test_events,
 	const std::vector<Rational>& duration_vocabulary,
@@ -885,9 +896,29 @@ void write_markdown_report(
 
 	output << "## Corpus and candidate setup\n\n";
 	output << "| Quantity | Value |\n|---|---:|\n";
-	output << "| Record-declared public-domain melodies | 547 |\n";
-	output << "| Complete parsed pitch/duration pairs | " << all_songs << " |\n";
-	output << "| Incomplete/unreadable pitch files | " << rejected_files << " |\n";
+	output << "| Record-declared public-domain melodies | "
+		<< inventory.record_declared << " |\n";
+	output << "| Pitch sequence files in verified archives | "
+		<< inventory.pitch_files_found << " |\n";
+	output << "| Duration sequence files in verified archives | "
+		<< inventory.duration_files_found << " |\n";
+	output << "| Complete filename pairs available | "
+		<< inventory.complete_pairs_available << " |\n";
+	output << "| Complete pairs parsed by benchmark | "
+		<< all_songs << " |\n";
+	output << "| Pitch files without duration files | "
+		<< inventory.missing_duration_pairs << " |\n";
+	output << "| Duration files without pitch files | "
+		<< inventory.missing_pitch_pairs << " |\n";
+	output << "| Record-to-archive pair shortfall | "
+		<< (inventory.record_declared > inventory.complete_pairs_available
+			? inventory.record_declared - inventory.complete_pairs_available
+			: 0U)
+		<< " |\n";
+	output << "| Parser-rejected pitch files | "
+		<< rejected_files << " |\n";
+	output << "| Verified ZIP archives | "
+		<< inventory.archives_verified << " |\n";
 	output << "| Training melodies | " << train_songs << " |\n";
 	output << "| Test melodies | " << test_songs << " |\n";
 	output << "| Training events | " << train_events << " |\n";
@@ -949,6 +980,7 @@ void write_markdown_report(
 	output << "\n| Exact sequence Hit@5 | ";
 	print_rate(output, infill_metrics.exact_sequence_hit_at_5, infill_metrics.attempted);
 	output << "\n| Hidden events | " << infill_metrics.total_hidden_events << " |\n";
+	output << "\nSearch truncation means at least one configured per-step candidate or beam-width limit pruned branches; it is expected in this bounded search.\n";
 	output << "\n## Interpretation and limitations\n\n";
 	output << "- This is a symbolic monophonic melody benchmark, not an audio transcription benchmark and not a polyphonic piano benchmark.\n";
 	output << "- The benchmark intentionally uses a bounded operating point: up to 12 pitch candidates, 128 event candidates, 8 training-derived durations, a 96-event/4-order memory window, and an 8-wide Infill beam. These caps keep the run practical and are not the predictor's maximum-capacity configuration.\n";
@@ -969,6 +1001,7 @@ void write_json_summary(
 	std::size_t train_songs,
 	std::size_t test_songs,
 	std::uint64_t rejected_files,
+	const DatasetInventory& inventory,
 	std::size_t train_events,
 	std::size_t test_events,
 	const CombinedMetrics& full_metrics,
@@ -984,13 +1017,24 @@ void write_json_summary(
 	output << "{\n";
 	output << "  \"dataset\": \"JSMel public-domain subset v2\",\n";
 	output << "  \"doi\": \"10.5281/zenodo.20078158\",\n";
-	output << "  \"songs\": {\"record_declared\": 547, \"complete_pairs_parsed\": "
+	output << "  \"dataset_inventory\": {"
+		<< "\"record_declared\": " << inventory.record_declared
+		<< ", \"pitch_files_found\": " << inventory.pitch_files_found
+		<< ", \"duration_files_found\": " << inventory.duration_files_found
+		<< ", \"complete_pairs_available\": "
+		<< inventory.complete_pairs_available
+		<< ", \"missing_pitch_pairs\": "
+		<< inventory.missing_pitch_pairs
+		<< ", \"missing_duration_pairs\": "
+		<< inventory.missing_duration_pairs
+		<< ", \"archives_verified\": "
+		<< inventory.archives_verified << "},\n";
+	output << "  \"songs\": {\"complete_pairs_parsed\": "
 		<< all_songs
-		<< ", \"complete_pair_shortfall\": "
-		<< (all_songs < 547U ? 547U - all_songs : 0U)
 		<< ", \"train\": " << train_songs
 		<< ", \"test\": " << test_songs
-		<< ", \"rejected_files\": " << rejected_files << "},\n";
+		<< ", \"parser_rejected_files\": "
+		<< rejected_files << "},\n";
 	output << "  \"events\": {\"train\": " << train_events
 		<< ", \"test\": " << test_events << "},\n";
 	output << "  \"full_adaptive\": {\"samples\": " << full_metrics.samples
@@ -1088,6 +1132,96 @@ void write_json_summary(
 
 } // namespace
 
+std::uint64_t read_json_unsigned(
+	const std::filesystem::path& path,
+	const std::string& field,
+	std::uint64_t fallback
+) {
+	std::ifstream input(path);
+	if (!input) {
+		return fallback;
+	}
+	std::ostringstream buffer;
+	buffer << input.rdbuf();
+	const std::string content = buffer.str();
+	const std::string key = "\"" + field + "\"";
+	const std::size_t key_position = content.find(key);
+	if (key_position == std::string::npos) {
+		return fallback;
+	}
+	const std::size_t colon = content.find(':', key_position + key.size());
+	if (colon == std::string::npos) {
+		return fallback;
+	}
+	std::size_t position = colon + 1U;
+	while (position < content.size() &&
+		std::isspace(static_cast<unsigned char>(content[position]))) {
+		++position;
+	}
+	if (position >= content.size() ||
+		!std::isdigit(static_cast<unsigned char>(content[position]))) {
+		return fallback;
+	}
+	std::uint64_t value = 0U;
+	while (position < content.size() &&
+		std::isdigit(static_cast<unsigned char>(content[position]))) {
+		const std::uint64_t digit =
+			static_cast<std::uint64_t>(content[position] - '0');
+		if (value >
+			(std::numeric_limits<std::uint64_t>::max() - digit) / 10U) {
+			return fallback;
+		}
+		value = value * 10U + digit;
+		++position;
+	}
+	return value;
+}
+
+DatasetInventory load_dataset_inventory(
+	const std::filesystem::path& dataset_root,
+	std::size_t parsed_melodies
+) {
+	const std::filesystem::path path =
+		dataset_root / "jsmel-ingest-summary.json";
+	DatasetInventory inventory;
+	inventory.pitch_files_found = read_json_unsigned(
+		path,
+		"pitch_files_found",
+		static_cast<std::uint64_t>(parsed_melodies)
+	);
+	inventory.duration_files_found = read_json_unsigned(
+		path,
+		"duration_files_found",
+		static_cast<std::uint64_t>(parsed_melodies)
+	);
+	inventory.complete_pairs_available = read_json_unsigned(
+		path,
+		"complete_pitch_duration_pairs",
+		static_cast<std::uint64_t>(parsed_melodies)
+	);
+	inventory.missing_pitch_pairs = read_json_unsigned(
+		path,
+		"missing_pitch_pairs",
+		0U
+	);
+	inventory.missing_duration_pairs = read_json_unsigned(
+		path,
+		"missing_duration_pairs",
+		0U
+	);
+	inventory.archives_verified = read_json_unsigned(
+		path,
+		"archives_verified",
+		0U
+	);
+	inventory.record_declared = read_json_unsigned(
+		path,
+		"record_describes_melodies",
+		547U
+	);
+	return inventory;
+}
+
 int main(int argc, char** argv) {
 	try {
 		if (argc != 4) {
@@ -1101,6 +1235,10 @@ int main(int argc, char** argv) {
 		std::uint64_t rejected_files = 0U;
 		const std::vector<Melody> melodies =
 			load_melodies(dataset_root, rejected_files);
+		const DatasetInventory inventory = load_dataset_inventory(
+			dataset_root,
+			melodies.size()
+		);
 		if (melodies.size() < 10U) {
 			throw std::runtime_error(
 				"Too few valid melodies found; check dataset extraction and file format"
@@ -1255,6 +1393,7 @@ int main(int argc, char** argv) {
 			training.size(),
 			testing.size(),
 			rejected_files,
+			inventory,
 			training_events,
 			testing_events,
 			duration_vocabulary,
@@ -1271,6 +1410,7 @@ int main(int argc, char** argv) {
 			training.size(),
 			testing.size(),
 			rejected_files,
+			inventory,
 			training_events,
 			testing_events,
 			full_metrics,

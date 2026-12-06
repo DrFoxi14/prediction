@@ -64,3 +64,12 @@ No titles, lyrics, scores, or melody data are copied into the report or the
 repository. The report contains only aggregate statistics and dataset
 attribution. The results are an initial benchmark on one cultural repertoire,
 not a universal claim about every musical tradition or polyphonic material.
+
+
+## Published results
+
+- [2026-12-06 benchmark report](results/2026-12-06-jsmel-benchmark.md)
+- [Machine-readable JSON summary](results/2026-12-06-jsmel-benchmark.json)
+- [GitHub Actions benchmark run](https://github.com/DrFoxi14/prediction/actions/runs/47691274532)
+
+The benchmark program reads the downloader's jsmel-ingest-summary.json sidecar and reports the Zenodo-declared count, pitch-file count, duration-file count, complete pairs, unmatched file sides, and verified archive count separately.
