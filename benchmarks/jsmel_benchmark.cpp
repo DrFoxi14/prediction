@@ -641,7 +641,8 @@ EngineParameters make_parameters(
 	parameters.infill.max_missing_events = 3U;
 	parameters.infill.max_candidates_per_step = 8U;
 
-	if (variant == "full-adaptive") {
+	if (variant == "full-adaptive" ||
+		variant == "full-adaptive-subset") {
 		// Keep repository defaults, including online adaptation.
 	} else {
 		parameters.adaptation.adaptation_rate = 0.0;
@@ -929,7 +930,7 @@ void write_markdown_report(
 	print_layer_metrics(output, "Gravity", layer_metrics[1]);
 	print_layer_metrics(output, "Memory", layer_metrics[2]);
 	output << "\n## Frozen-weight ablation\n\n";
-	output << "Ablations use the same deterministic subset of test melodies and the same candidate vocabulary. Adaptation is disabled; the removed layer receives exactly zero initial weight. These values should be compared only within this subsection, not directly against the full-test adaptive score.\n\n";
+	output << "Ablations use the same deterministic subset of up to 12 test melodies and the same candidate vocabulary. The paired full-static/full-adaptive-subset rows isolate the effect of online adaptation on exactly the same sequences; no-layer rows disable adaptation and set the removed layer to zero.\n\n";
 	output << "| Variant | Events | Candidate coverage | Exact Hit@1 | Exact Hit@5 | MRR@5 | Pitch Hit@1 | Pitch Hit@5 | Duration Hit@1 |\n";
 	output << "|---|---:|---:|---:|---:|---:|---:|---:|---:|\n";
 	for (const auto& item : ablations) {
@@ -1210,8 +1211,9 @@ int main(int argc, char** argv) {
 			ablation_sample.resize(ablation_song_limit);
 		}
 		std::vector<std::pair<std::string, CombinedMetrics>> ablations;
-		const std::array<std::string, 4> variants{{
+		const std::array<std::string, 5> variants{{
 			"full-static",
+			"full-adaptive-subset",
 			"no-micro",
 			"no-gravity",
 			"no-memory"

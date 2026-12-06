@@ -165,7 +165,13 @@ def main() -> int:
         "archives_verified": len(ARCHIVES),
         "license": "CC BY-NC 4.0",
     }
+    summary_path = output_dir / "jsmel-ingest-summary.json"
+    summary_path.write_text(
+        json.dumps(summary, indent=2) + "\\n",
+        encoding="utf-8",
+    )
     print(json.dumps(summary, indent=2))
+    print(f"Wrote ingest inventory to {summary_path}")
     if len(matched_ids) < 500:
         raise RuntimeError(
             "Too few complete pitch/duration pairs in the verified archives"

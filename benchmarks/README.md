@@ -51,8 +51,8 @@ Only aggregate metrics are included in the benchmark report.
   coverage is reported separately so ranking errors can be distinguished from
   finite-vocabulary limitations.
 - Micro, Gravity, and Memory distributions are ranked independently.
-- Frozen-weight ablations compare the full static model with each layer removed
-  on the same deterministic 24-melody test subset.
+- A paired full-static/full-adaptive comparison and one-layer-removed ablations
+  use the same deterministic 12-melody test subset.
 - Gap/Infill is measured on up to 12 test melodies using one deterministic
   contiguous gap of one to three events per melody and the exact sum of hidden
   durations as the budget.
