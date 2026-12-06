@@ -32,10 +32,13 @@ mkdir -p reports
   reports/jsmel-benchmark.json
 ~~~
 
-The download script pins Zenodo record version 2, verifies the published MD5
-checksum of every source archive, and checks that all 547 pitch files have
-matching duration files. The melody data stay outside the repository. Only
-aggregate metrics are included in the benchmark report.
+The download script pins Zenodo record version 2 and verifies the published
+MD5 checksum of every source archive. The record describes 547 public-domain
+melodies, but the currently deposited ZIP files may not contain all 547
+complete pitch/duration pairs. The script reports the actual pair count and
+missing sides; the benchmark evaluates only complete, parseable pairs and
+never fabricates absent data. The melody data stay outside the repository.
+Only aggregate metrics are included in the benchmark report.
 
 ## Evaluation design
 

@@ -40,18 +40,18 @@ jobs:
       - name: Download and verify JSMel public-domain subset
         run: >
           python3 benchmarks/download_jsmel.py
-          --output-dir "\${RUNNER_TEMP}/jsmel"
+          --output-dir "${RUNNER_TEMP}/jsmel"
 
       - name: Run prequential, ablation, and infill benchmark
         run: |
           mkdir -p reports
           ./build/jsmel_benchmark \
-            "\${RUNNER_TEMP}/jsmel" \
+            "${RUNNER_TEMP}/jsmel" \
             reports/jsmel-benchmark.md \
             reports/jsmel-benchmark.json
           {
             echo
-            echo "Benchmark commit: \${GITHUB_SHA}"
+            echo "Benchmark commit: ${GITHUB_SHA}"
             echo "Benchmark UTC time: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >> reports/jsmel-benchmark.md
           cat reports/jsmel-benchmark.md
@@ -60,7 +60,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jsmel-benchmark-\${{ github.sha }}
+          name: jsmel-benchmark-${{ github.sha }}
           path: reports/
           if-no-files-found: warn
           retention-days: 90

@@ -192,6 +192,15 @@ struct InfillMetrics {
 	}
 };
 
+std::string lowercase_ascii(std::string value) {
+	for (char& character : value) {
+		character = static_cast<char>(
+			std::tolower(static_cast<unsigned char>(character))
+		);
+	}
+	return value;
+}
+
 std::uint64_t fnv1a(const std::string& value) noexcept {
 	std::uint64_t hash = 14695981039346656037ULL;
 	for (const char raw_character : value) {
@@ -452,14 +461,31 @@ bool read_melody(
 ) {
 	const std::string pitch_filename =
 		pitch_path.filename().string();
-	if (pitch_filename.size() < 7U ||
-		pitch_filename.rfind("P_", 0U) != 0U) {
+	const std::string normalized_filename =
+		lowercase_ascii(pitch_filename);
+	if (normalized_filename.size() < 7U ||
+		normalized_filename.rfind("p_", 0U) != 0U ||
+		pitch_path.extension().empty() ||
+		lowercase_ascii(pitch_path.extension().string()) != ".txt") {
 		return false;
 	}
 	const std::string identifier =
-		pitch_filename.substr(2U, pitch_filename.size() - 6U);
-	const std::filesystem::path duration_path =
-		pitch_path.parent_path() / ("D_" + identifier + ".txt");
+		pitch_path.stem().string().substr(2U);
+	const std::string expected_duration_name =
+		"d_" + lowercase_ascii(identifier) + ".txt";
+	std::filesystem::path duration_path;
+	for (const auto& sibling :
+		std::filesystem::directory_iterator(pitch_path.parent_path())) {
+		if (sibling.is_regular_file() &&
+			lowercase_ascii(sibling.path().filename().string()) ==
+				expected_duration_name) {
+			duration_path = sibling.path();
+			break;
+		}
+	}
+	if (duration_path.empty()) {
+		return false;
+	}
 	const std::vector<std::string> pitches =
 		read_tokens(pitch_path);
 	const std::vector<std::string> durations =
@@ -514,9 +540,11 @@ std::vector<Melody> load_melodies(
 			continue;
 		}
 		const std::string filename =
-			entry.path().filename().string();
-		if (filename.rfind("P_", 0U) == 0U &&
-			entry.path().extension() == ".txt") {
+			lowercase_ascii(entry.path().filename().string());
+		const std::string extension =
+			lowercase_ascii(entry.path().extension().string());
+		if (filename.rfind("p_", 0U) == 0U &&
+			extension == ".txt") {
 			pitch_files.push_back(entry.path());
 		}
 	}
@@ -853,10 +881,11 @@ void write_markdown_report(
 
 	output << "## Corpus and candidate setup\n\n";
 	output << "| Quantity | Value |\n|---|---:|\n";
-	output << "| Parsed melodies | " << all_songs << " |\n";
+	output << "| Record-declared public-domain melodies | 547 |\n";
+	output << "| Complete parsed pitch/duration pairs | " << all_songs << " |\n";
+	output << "| Incomplete/unreadable pitch files | " << rejected_files << " |\n";
 	output << "| Training melodies | " << train_songs << " |\n";
 	output << "| Test melodies | " << test_songs << " |\n";
-	output << "| Rejected/malformed pitch files | " << rejected_files << " |\n";
 	output << "| Training events | " << train_events << " |\n";
 	output << "| Test events | " << test_events << " |\n";
 	output << "| Training-derived duration vocabulary | "
@@ -914,6 +943,7 @@ void write_markdown_report(
 	output << "\n## Interpretation and limitations\n\n";
 	output << "- This is a symbolic monophonic melody benchmark, not an audio transcription benchmark and not a polyphonic piano benchmark.\n";
 	output << "- JSMel provides separate pitch and duration text sequences for its monophonic main melodies. The public release contains 547 public-domain compositions; dataset metadata and symbolic encodings are distributed under CC BY-NC 4.0.\n";
+	output << "- The Zenodo record describes 547 public-domain melodies. The report evaluates only complete, parseable pitch/duration pairs actually present in the pinned archives; it does not invent the difference if the deposited files are incomplete.\n";
 	output << "- The benchmark derives its duration vocabulary and pitch range from the training split only. Test melodies do not influence these candidate-generation parameters.\n";
 	output << "- Exact Hit@K is deliberately strict. Pitch Hit@K and Duration Hit@1 help diagnose whether misses come from pitch prediction or rhythm vocabulary.\n";
 	output << "- This single deterministic split is an initial empirical benchmark, not a statistically exhaustive evaluation. No parameter tuning was performed on the test fold.\n";
@@ -944,7 +974,10 @@ void write_json_summary(
 	output << "{\n";
 	output << "  \"dataset\": \"JSMel public-domain subset v2\",\n";
 	output << "  \"doi\": \"10.5281/zenodo.20078158\",\n";
-	output << "  \"songs\": {\"parsed\": " << all_songs
+	output << "  \"songs\": {\"record_declared\": 547, \"complete_pairs_parsed\": "
+		<< all_songs
+		<< ", \"complete_pair_shortfall\": "
+		<< (all_songs < 547U ? 547U - all_songs : 0U)
 		<< ", \"train\": " << train_songs
 		<< ", \"test\": " << test_songs
 		<< ", \"rejected_files\": " << rejected_files << "},\n";
