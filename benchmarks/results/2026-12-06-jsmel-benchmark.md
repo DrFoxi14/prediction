@@ -2,7 +2,7 @@
 
 ## Executive summary
 
-The notation-free prediction core was evaluated on 544 complete symbolic melody sequences from the public-domain JSMel subset. The test fold contained 111 melodies and 7,592 events; 7,481 next-event predictions were scored after the first event of each melody was used to bootstrap the engine.
+The notation-free prediction core was evaluated on 544 complete symbolic melody sequences from the public-domain JSMel subset. The deterministic test fold contained 111 melodies and 7,592 events. After using each melody's first event to bootstrap the engine, 7,481 next-event predictions were scored.
 
 | Main metric | Result |
 |---|---:|
@@ -21,9 +21,9 @@ The notation-free prediction core was evaluated on 544 complete symbolic melody 
 - Dataset: JSMel public-domain melody subset, Zenodo record 20078158, version 2.
 - DOI: https://doi.org/10.5281/zenodo.20078158
 - Dataset license: CC BY-NC 4.0. The evaluation uses only the released public-domain melody subset.
-- Benchmark implementation commit: cab986d97edfe6209c2df31469b76d84c3b292ee.
-- GitHub Actions benchmark run: https://github.com/DrFoxi14/prediction/actions/runs/47691274532
-- Run result: success. Release build and both CTest executables passed; the 17 source ZIP archives passed their published MD5 checksums and ZIP integrity checks.
+- Benchmark implementation commit: 3b85ce2a11e1b4d252cafa6ba565ad83900459ca.
+- GitHub Actions benchmark run: https://github.com/DrFoxi14/prediction/actions/runs/47691783704
+- Run result: success. Release build and both CTest executables passed; all 17 source ZIP archives passed their published MD5 checksums and ZIP integrity checks.
 - Full-model inference: no MeterHint or HarmonicHint; the first event of each melody bootstraps the engine, then each event is predicted before it is observed.
 - Data split: deterministic 80/20 split by melody ID using FNV-1a modulo 5, fold 0 held out for testing. Candidate vocabulary and pitch range are derived from training melodies only.
 
@@ -68,9 +68,7 @@ This is a bounded operating point chosen to keep the run practical, not the pred
 | Infill sample | 12 test melodies |
 | Infill beam / candidates per expansion | 8 / 8 |
 
-Training-derived duration vocabulary, in quarter-note beats:
-
-1/2, 1, 1/4, 3/4, 3/2, 2, 333/1000, 3
+Training-derived duration vocabulary, in quarter-note beats: 1/2, 1, 1/4, 3/4, 3/2, 2, 333/1000, 3.
 
 ## Prequential next-event prediction
 
@@ -147,6 +145,6 @@ Matsunaga, Rie; Ishimoto, Taichi; Hartono, Pitoyo; Abe, Jun-ichi. JSMel: Public-
 
 Dataset paper: Matsunaga et al. (2026), JSMel: A dataset of 960 song melodies widely shared in contemporary Japan, Data in Brief, article 112869.
 
-Benchmark implementation commit: cab986d97edfe6209c2df31469b76d84c3b292ee  
-Benchmark workflow run: https://github.com/DrFoxi14/prediction/actions/runs/47691274532  
-Benchmark completed: 2026-12-06 19:26:12 UTC
+Benchmark implementation commit: 3b85ce2a11e1b4d252cafa6ba565ad83900459ca  
+Benchmark workflow run: https://github.com/DrFoxi14/prediction/actions/runs/47691783704  
+Benchmark completed: 2026-12-06 19:30:58 UTC

@@ -2,10 +2,10 @@
   "dataset": "JSMel public-domain melody subset v2",
   "doi": "10.5281/zenodo.20078158",
   "benchmark": {
-    "implementation_commit": "cab986d97edfe6209c2df31469b76d84c3b292ee",
-    "workflow_run_id": 47691274532,
-    "workflow_url": "https://github.com/DrFoxi14/prediction/actions/runs/47691274532",
-    "completed_at_utc": "2026-12-06T19:26:12Z",
+    "implementation_commit": "3b85ce2a11e1b4d252cafa6ba565ad83900459ca",
+    "workflow_run_id": 47691783704,
+    "workflow_url": "https://github.com/DrFoxi14/prediction/actions/runs/47691783704",
+    "completed_at_utc": "2026-12-06T19:30:58Z",
     "build": "Release, GCC 15.2.0, strict warnings",
     "ctest": "2/2 passed"
   },
