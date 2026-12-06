@@ -32,6 +32,7 @@ public:
 		const MetricPosition& next_position
 	) const;
 
+	// Uses context.tonal_state.dominant_hypothesis for deterministic spelling.
 	SpelledPitch spell_pitch(
 		std::int16_t midi,
 		const MusicalContext& context,

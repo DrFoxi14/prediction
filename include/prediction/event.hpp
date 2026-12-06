@@ -35,6 +35,23 @@ inline bool is_valid_event(
 		return false;
 	}
 
+	Rational event_end;
+	Rational measure_length;
+
+	if (!checked_add(
+		event.position.offset,
+		event.duration.value,
+		event_end
+	) ||
+		!make_rational(
+			static_cast<std::int64_t>(time_signature.numerator),
+			static_cast<std::int64_t>(time_signature.denominator),
+			measure_length
+		) ||
+		!rational_less_equal(event_end, measure_length)) {
+		return false;
+	}
+
 	switch (event.type) {
 		case EventType::Note:
 			return event.pitch.has_value() &&

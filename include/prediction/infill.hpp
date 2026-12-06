@@ -7,19 +7,20 @@
 namespace prediction {
 
 struct GapCandidatePrediction {
-	// A complete candidate sequence, never a single isolated note.
+	// Complete sequence; not a single isolated note.
 	std::vector<NoteEvent> events;
 
 	double raw_score = 0.0;
 	double confidence = 0.0;
 
-	// Aggregate layer contributions for the complete sequence.
+	// Duration-weighted averages over the exact Gap budget.
 	LayerRawScores raw_layers;
 	LayerBreakdown contributions;
 
 	Duration total_duration;
 	double left_boundary_score = 0.0;
 	double right_boundary_score = 0.0;
+	double boundary_contribution = 0.0;
 
 	bool is_valid = true;
 };

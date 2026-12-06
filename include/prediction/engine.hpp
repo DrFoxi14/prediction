@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -16,8 +17,23 @@ public:
 
 	void reset();
 
-	void set_time_signature(const TimeSignature& time_signature);
-	void set_harmonic_hint(const std::optional<HarmonicHint>& hint);
+	bool set_time_signature(
+		std::uint16_t effective_measure_index,
+		const TimeSignature& time_signature
+	);
+
+	bool set_harmonic_hint(
+		const std::optional<HarmonicHint>& hint
+	);
+
+	bool set_key_signature_prior(
+		const std::optional<KeySignaturePrior>& prior
+	);
+
+	void set_pickup_state(
+		bool anacrusis,
+		bool pickup_phase_unknown
+	);
 
 	void observe(const NoteEvent& event);
 
