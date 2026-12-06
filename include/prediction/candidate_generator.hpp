@@ -17,7 +17,7 @@ struct CandidateGenerationDiagnostics {
 };
 
 struct CandidateGenerationResult {
-	std::vector<NoteEvent> candidates;
+	std::vector<MusicalEvent> candidates;
 	CandidateGenerationDiagnostics diagnostics;
 };
 
@@ -29,14 +29,7 @@ public:
 
 	CandidateGenerationResult generate_next(
 		const MusicalContext& context,
-		const MetricPosition& next_position
-	) const;
-
-	// Uses context.tonal_state.dominant_hypothesis for deterministic spelling.
-	SpelledPitch spell_pitch(
-		std::int16_t midi,
-		const MusicalContext& context,
-		std::int8_t melodic_direction
+		const Rational& next_onset
 	) const;
 
 private:

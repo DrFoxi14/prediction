@@ -1,21 +1,17 @@
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
+#include "adaptation.hpp"
 #include "rhythm.hpp"
 
 namespace prediction {
 
 inline constexpr double parameter_weight_tolerance = 1.0e-9;
-
-struct LayerWeights {
-	double micro = 1.0;
-	double gravity = 1.0;
-	double memory = 1.0;
-};
 
 struct MicroParameters {
 	double directional_weight = 0.45;
@@ -29,7 +25,6 @@ struct MicroParameters {
 	double leap_growth_rate = 0.35;
 	double return_step_decay = 1.0;
 	double inertia_leap_attenuation = 0.70;
-	double inertia_attenuation_rate = 0.25;
 
 	double rhythmic_ratio_decay = 0.50;
 	double pulse_group_completion_weight = 0.35;
@@ -37,10 +32,31 @@ struct MicroParameters {
 
 	double rest_rhythm_weight = 0.50;
 	double rest_propensity_weight = 0.50;
-	double rest_base_score = 0.15;
-	double rest_weak_position_weight = 0.35;
+	double rest_base_weight = 0.15;
+	double rest_weak_pulse_weight = 0.35;
 	double rest_phrase_boundary_weight = 0.35;
 	double rest_pattern_weight = 0.15;
+};
+
+enum class HarmonyRoleIndex : std::uint8_t {
+	Unknown,
+	Tonic,
+	Predominant,
+	Dominant,
+	Count
+};
+
+struct PulseInferenceParameters {
+	unsigned max_ioi_subdivision = 4;
+	unsigned max_recent_iois = 32;
+	unsigned max_phrase_events = 64;
+
+	double ioi_match_tolerance = 0.08;
+	double pulse_recency_decay = 0.05;
+	double duration_accent_weight = 0.35;
+	double velocity_accent_weight = 0.15;
+	double phrase_rest_gap_factor = 2.5;
+	double phrase_symmetry_weight = 0.25;
 };
 
 struct GravityParameters {
@@ -58,6 +74,16 @@ struct GravityParameters {
 	double stability_duration_weight = 0.30;
 	double neutral_stability = 0.50;
 
+	std::array<std::array<double, 4>, 4>
+		harmonic_transition_weights{{
+			{{0.25, 0.25, 0.25, 0.25}},
+			{{0.05, 0.45, 0.25, 0.25}},
+			{{0.05, 0.25, 0.25, 0.45}},
+			{{0.05, 0.55, 0.25, 0.15}}
+		}};
+
+	PulseInferenceParameters pulse;
+
 	double tension_instability_weight = 0.40;
 	double tension_unresolved_weight = 0.35;
 	double tension_leap_weight = 0.25;
@@ -72,26 +98,40 @@ struct MemoryParameters {
 	double rhythm_distance_max = 1.0;
 	double recency_decay = 0.10;
 
-	unsigned min_motif_length = 3;
-	unsigned max_motif_length = 8;
-	unsigned max_stored_motifs = 128;
+	unsigned min_motif_order = 2;
+	unsigned max_motif_order = 8;
+	unsigned max_suffix_nodes = 8192;
+	unsigned max_occurrences_per_node = 64;
+	unsigned max_history_events = 4096;
+};
+
+struct AdaptationParameters {
+	double adaptation_rate = 0.10;
+	double effective_weight_min = 0.05;
+	double effective_weight_max = 0.90;
+
+	double pitch_surprise_decay = 0.50;
+	double duration_surprise_decay = 0.50;
+	double onset_surprise_decay = 0.50;
+	double onset_time_scale = 1.0;
 };
 
 struct CandidateGeneratorParameters {
-	std::int16_t midi_min = 36;
-	std::int16_t midi_max = 96;
+	std::int16_t midi_min = 0;
+	std::int16_t midi_max = 127;
 	std::uint8_t pitch_window_below = 12;
 	std::uint8_t pitch_window_above = 12;
 
+	// Durations are exact quarter-note beat values.
 	std::vector<Rational> duration_vocabulary{
+		{4, 1},
+		{2, 1},
+		{3, 2},
 		{1, 1},
+		{3, 4},
 		{1, 2},
-		{3, 8},
 		{1, 4},
-		{3, 16},
-		{1, 8},
-		{1, 16},
-		{1, 12}
+		{1, 3}
 	};
 
 	bool include_rests = true;
@@ -110,10 +150,11 @@ struct InfillParameters {
 };
 
 struct EngineParameters {
-	LayerWeights weights;
+	LayerWeights base_weights;
 	MicroParameters micro;
 	GravityParameters gravity;
 	MemoryParameters memory;
+	AdaptationParameters adaptation;
 	CandidateGeneratorParameters candidates;
 	InfillParameters infill;
 
@@ -133,8 +174,8 @@ inline bool finite_unit_interval(double value) noexcept {
 }
 
 inline bool sum_is_one(double first, double second) noexcept {
-	return std::isfinite(first) &&
-		std::isfinite(second) &&
+	return finite_nonnegative(first) &&
+		finite_nonnegative(second) &&
 		std::isfinite(first + second) &&
 		std::abs(first + second - 1.0) <=
 			parameter_weight_tolerance;
@@ -145,9 +186,9 @@ inline bool sum_is_one(
 	double second,
 	double third
 ) noexcept {
-	return std::isfinite(first) &&
-		std::isfinite(second) &&
-		std::isfinite(third) &&
+	return finite_nonnegative(first) &&
+		finite_nonnegative(second) &&
+		finite_nonnegative(third) &&
 		std::isfinite(first + second + third) &&
 		std::abs(first + second + third - 1.0) <=
 			parameter_weight_tolerance;
@@ -158,14 +199,14 @@ inline bool sum_is_one(
 inline bool is_valid_engine_parameters(
 	const EngineParameters& parameters
 ) noexcept {
-	const LayerWeights& layer = parameters.weights;
-	const double layer_sum = layer.micro + layer.gravity + layer.memory;
+	const LayerWeights& base = parameters.base_weights;
+	const double base_sum = base.micro + base.gravity + base.memory;
 
-	if (!detail::finite_nonnegative(layer.micro) ||
-		!detail::finite_nonnegative(layer.gravity) ||
-		!detail::finite_nonnegative(layer.memory) ||
-		!std::isfinite(layer_sum) ||
-		layer_sum <= 0.0) {
+	if (!detail::finite_nonnegative(base.micro) ||
+		!detail::finite_nonnegative(base.gravity) ||
+		!detail::finite_nonnegative(base.memory) ||
+		!std::isfinite(base_sum) ||
+		base_sum <= 0.0) {
 		return false;
 	}
 
@@ -183,9 +224,6 @@ inline bool is_valid_engine_parameters(
 		!detail::finite_unit_interval(
 			micro.inertia_leap_attenuation
 		) ||
-		!detail::finite_nonnegative(
-			micro.inertia_attenuation_rate
-		) ||
 		!detail::finite_nonnegative(micro.rhythmic_ratio_decay) ||
 		!detail::finite_unit_interval(
 			micro.pulse_group_completion_weight
@@ -197,17 +235,15 @@ inline bool is_valid_engine_parameters(
 			micro.rest_rhythm_weight,
 			micro.rest_propensity_weight
 		) ||
-		!detail::finite_nonnegative(micro.rest_base_score) ||
-		!detail::finite_nonnegative(
-			micro.rest_weak_position_weight
-		) ||
+		!detail::finite_nonnegative(micro.rest_base_weight) ||
+		!detail::finite_nonnegative(micro.rest_weak_pulse_weight) ||
 		!detail::finite_nonnegative(
 			micro.rest_phrase_boundary_weight
 		) ||
 		!detail::finite_nonnegative(micro.rest_pattern_weight) ||
 		!detail::sum_is_one(
-			micro.rest_base_score,
-			micro.rest_weak_position_weight,
+			micro.rest_base_weight,
+			micro.rest_weak_pulse_weight,
 			micro.rest_phrase_boundary_weight +
 				micro.rest_pattern_weight
 		)) {
@@ -227,17 +263,17 @@ inline bool is_valid_engine_parameters(
 		gravity.tonal_prior_mass <= 0.0 ||
 		!std::isfinite(gravity.tonal_temperature) ||
 		gravity.tonal_temperature <= 0.0 ||
-		!detail::finite_nonnegative(gravity.harmonic_hint_weight) ||
-		!detail::finite_nonnegative(gravity.stability_base) ||
-		!detail::finite_nonnegative(
+		!detail::finite_unit_interval(gravity.harmonic_hint_weight) ||
+		!detail::finite_unit_interval(gravity.stability_base) ||
+		!detail::finite_unit_interval(
 			gravity.stability_metric_weight
 		) ||
-		!detail::finite_nonnegative(
+		!detail::finite_unit_interval(
 			gravity.stability_duration_weight
 		) ||
-		!std::isfinite(
-			gravity.stability_base +
-			gravity.stability_metric_weight +
+		!detail::sum_is_one(
+			gravity.stability_base,
+			gravity.stability_metric_weight,
 			gravity.stability_duration_weight
 		) ||
 		!detail::finite_unit_interval(gravity.neutral_stability) ||
@@ -251,6 +287,36 @@ inline bool is_valid_engine_parameters(
 		return false;
 	}
 
+	for (const auto& row : gravity.harmonic_transition_weights) {
+		const double row_sum =
+			row[0] + row[1] + row[2] + row[3];
+
+		if (!std::isfinite(row_sum) ||
+			std::abs(row_sum - 1.0) >
+				parameter_weight_tolerance) {
+			return false;
+		}
+
+		for (const double value : row) {
+			if (!detail::finite_unit_interval(value)) {
+				return false;
+			}
+		}
+	}
+
+	const PulseInferenceParameters& pulse = gravity.pulse;
+	if (pulse.max_ioi_subdivision == 0 ||
+		pulse.max_recent_iois == 0 ||
+		pulse.max_phrase_events == 0 ||
+		!detail::finite_unit_interval(pulse.ioi_match_tolerance) ||
+		!detail::finite_nonnegative(pulse.pulse_recency_decay) ||
+		!detail::finite_nonnegative(pulse.duration_accent_weight) ||
+		!detail::finite_nonnegative(pulse.velocity_accent_weight) ||
+		!detail::finite_nonnegative(pulse.phrase_rest_gap_factor) ||
+		!detail::finite_unit_interval(pulse.phrase_symmetry_weight)) {
+		return false;
+	}
+
 	const MemoryParameters& memory = parameters.memory;
 	if (!detail::sum_is_one(
 		memory.motif_weight,
@@ -260,9 +326,37 @@ inline bool is_valid_engine_parameters(
 		!std::isfinite(memory.rhythm_distance_max) ||
 		memory.rhythm_distance_max <= 0.0 ||
 		!detail::finite_nonnegative(memory.recency_decay) ||
-		memory.min_motif_length == 0 ||
-		memory.max_motif_length < memory.min_motif_length ||
-		memory.max_stored_motifs == 0) {
+		memory.min_motif_order == 0 ||
+		memory.max_motif_order < memory.min_motif_order ||
+		memory.max_suffix_nodes == 0 ||
+		memory.max_occurrences_per_node == 0 ||
+		memory.max_history_events == 0) {
+		return false;
+	}
+
+	const AdaptationParameters& adaptation = parameters.adaptation;
+	if (!detail::finite_unit_interval(adaptation.adaptation_rate) ||
+		!detail::finite_unit_interval(
+			adaptation.effective_weight_min
+		) ||
+		!detail::finite_unit_interval(
+			adaptation.effective_weight_max
+		) ||
+		adaptation.effective_weight_min >
+			adaptation.effective_weight_max ||
+		3.0 * adaptation.effective_weight_min > 1.0 ||
+		3.0 * adaptation.effective_weight_max < 1.0 ||
+		!detail::finite_nonnegative(
+			adaptation.pitch_surprise_decay
+		) ||
+		!detail::finite_nonnegative(
+			adaptation.duration_surprise_decay
+		) ||
+		!detail::finite_nonnegative(
+			adaptation.onset_surprise_decay
+		) ||
+		!std::isfinite(adaptation.onset_time_scale) ||
+		adaptation.onset_time_scale <= 0.0) {
 		return false;
 	}
 

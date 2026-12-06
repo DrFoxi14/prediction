@@ -1,17 +1,22 @@
 # prediction
 
-Deterministic, explainable musical prediction engine in C++17.
+Deterministic, explainable musical prediction core in C++17.
 
-## Current status
+## Core boundary
 
-- Architecture proposal: v0.3
-- Public C++ headers: revised data and API contracts
-- Baseline tests: mathematical edge cases and contract checks
-- Prediction/scoring implementation: not started
+The core consumes only sound events and exact musical time. A MusicalEvent contains Note/Rest type, optional MIDI pitch, exact onset and duration in quarter-note beats, and velocity.
 
-The v1 predictor is monophonic. An optional harmonic_hint in MusicalContext carries chord-tone and bass evidence from IDSR without turning the predictor into a polyphonic engine.
+The engine is independent of notation systems and external applications. Optional MeterHint and HarmonicHint improve inference but are not required.
 
-Tonal hypotheses and a measure-indexed time-signature timeline are part of the shared context. Gap mode returns complete, duration-weighted event-sequence hypotheses.
+## Architecture
+
+- Layer 1: Micro / inertia, rhythmic continuity, and Rest scoring.
+- Layer 2: Tonal hypotheses, implicit harmonic function, pulse and phrase inference.
+- Layer 3: Bounded multi-order structural suffix matching.
+- Mechanism 4: Deterministic online adaptation from per-layer prediction surprise.
+- Modes: Forward Top-K and duration-normalized Gap / Infill.
+
+See ARCHITECTURE.md for formulas and contract details.
 
 ## Build and run contract tests
 
@@ -21,6 +26,4 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ~~~
 
-No third-party dependencies are required. The baseline contract test covers exact rational arithmetic, INT64_MIN magnitude, MIDI boundaries, enharmonic octave boundaries, barline validation, meter changes, tonal state, and parameter defaults. It does not yet test predictive accuracy or runtime.
-
-See ARCHITECTURE.md for formulas, candidate generation, scoring semantics, and implementation constraints.
+The current test target validates public data types and mathematical contracts only. It does not yet test predictive accuracy, online adaptation behavior, or runtime. No .cpp predictor implementation is included in this stage.

@@ -13,58 +13,48 @@ enum class EventType : std::uint8_t {
 	Rest
 };
 
-struct NoteEvent {
+struct MusicalEvent {
 	EventType type = EventType::Note;
-	std::optional<Pitch> pitch;
+	std::optional<std::int16_t> midi_pitch;
 
-	Duration duration;
-	MetricPosition position;
+	Rational onset{0, 1};
+	Rational duration{1, 1};
 
 	std::uint8_t velocity = 0;
-	bool tied_from_previous = false;
-	bool tied_to_next = false;
 };
 
-inline bool is_valid_event(
-	const NoteEvent& event,
-	const TimeSignature& time_signature
-) noexcept {
-	if (!is_valid_duration(event.duration) ||
-		!is_valid_metric_position(event.position, time_signature) ||
-		event.velocity > 127) {
-		return false;
-	}
-
-	Rational event_end;
-	Rational measure_length;
-
-	if (!checked_add(
-		event.position.offset,
-		event.duration.value,
-		event_end
-	) ||
-		!make_rational(
-			static_cast<std::int64_t>(time_signature.numerator),
-			static_cast<std::int64_t>(time_signature.denominator),
-			measure_length
-		) ||
-		!rational_less_equal(event_end, measure_length)) {
+inline bool is_valid_event(const MusicalEvent& event) noexcept {
+	if (!is_canonical_rational(event.onset) ||
+		event.onset.num < 0 ||
+		!is_positive_rational(event.duration)) {
 		return false;
 	}
 
 	switch (event.type) {
 		case EventType::Note:
-			return event.pitch.has_value() &&
-				is_valid_pitch(*event.pitch);
+			return event.midi_pitch.has_value() &&
+				is_valid_midi_pitch(*event.midi_pitch) &&
+				event.velocity <= 127;
 
 		case EventType::Rest:
-			return !event.pitch.has_value() &&
-				event.velocity == 0 &&
-				!event.tied_from_previous &&
-				!event.tied_to_next;
+			return !event.midi_pitch.has_value() &&
+				event.velocity == 0;
 	}
 
 	return false;
+}
+
+inline bool same_predicted_event(
+	const MusicalEvent& left,
+	const MusicalEvent& right
+) noexcept {
+	if (left.type != right.type ||
+		left.midi_pitch != right.midi_pitch) {
+		return false;
+	}
+
+	return rational_equal(left.onset, right.onset) &&
+		rational_equal(left.duration, right.duration);
 }
 
 } // namespace prediction

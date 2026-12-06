@@ -7,22 +7,20 @@
 namespace prediction {
 
 struct GapCandidatePrediction {
-	// Complete sequence; not a single isolated note.
-	std::vector<NoteEvent> events;
+	// Complete event sequence filling the requested exact duration.
+	std::vector<MusicalEvent> events;
 
 	double raw_score = 0.0;
 	double confidence = 0.0;
 
-	// Duration-weighted averages over the exact Gap budget.
+	// Duration-weighted averages across the complete sequence.
 	LayerRawScores raw_layers;
-	LayerBreakdown contributions;
+	LayerContributions contributions;
 
-	Duration total_duration;
+	Rational total_duration{0, 1};
 	double left_boundary_score = 0.0;
 	double right_boundary_score = 0.0;
 	double boundary_contribution = 0.0;
-
-	bool is_valid = true;
 };
 
 struct GapPredictionResult {

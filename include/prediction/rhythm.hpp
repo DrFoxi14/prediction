@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -130,11 +131,9 @@ constexpr bool checked_multiply_int64(
 			(right < 0 && right < minimum / left)) {
 			return false;
 		}
-	} else {
-		if ((right > 0 && left < minimum / right) ||
-			(right < 0 && left < maximum / right)) {
-			return false;
-		}
+	} else if ((right > 0 && left < minimum / right) ||
+		(right < 0 && left < maximum / right)) {
+		return false;
 	}
 
 	result = left * right;
@@ -246,7 +245,46 @@ constexpr bool checked_subtract(
 	return make_rational(numerator, denominator, result);
 }
 
-// Exact comparison using continued fractions; no cross-product overflow.
+constexpr bool checked_multiply(
+	const Rational& left,
+	const Rational& right,
+	Rational& result
+) noexcept {
+	if (!is_canonical_rational(left) ||
+		!is_canonical_rational(right)) {
+		return false;
+	}
+
+	const std::uint64_t cross_left = greatest_common_divisor(
+		unsigned_magnitude(left.num),
+		static_cast<std::uint64_t>(right.den)
+	);
+	const std::uint64_t cross_right = greatest_common_divisor(
+		unsigned_magnitude(right.num),
+		static_cast<std::uint64_t>(left.den)
+	);
+
+	const std::int64_t left_num =
+		left.num / static_cast<std::int64_t>(cross_left);
+	const std::int64_t right_num =
+		right.num / static_cast<std::int64_t>(cross_right);
+	const std::int64_t left_den =
+		left.den / static_cast<std::int64_t>(cross_right);
+	const std::int64_t right_den =
+		right.den / static_cast<std::int64_t>(cross_left);
+
+	std::int64_t numerator = 0;
+	std::int64_t denominator = 0;
+
+	if (!checked_multiply_int64(left_num, right_num, numerator) ||
+		!checked_multiply_int64(left_den, right_den, denominator)) {
+		return false;
+	}
+
+	return make_rational(numerator, denominator, result);
+}
+
+// Exact comparison via continued fractions; no cross-product overflow.
 constexpr int compare_unsigned_fractions(
 	std::uint64_t left_num,
 	std::uint64_t left_den,
@@ -334,108 +372,80 @@ constexpr bool rational_less(
 		comparison < 0;
 }
 
-constexpr bool rational_less_equal(
-	const Rational& left,
-	const Rational& right
+inline bool rational_to_double(
+	const Rational& value,
+	double& result
 ) noexcept {
-	int comparison = 0;
-	return rational_compare(left, right, comparison) &&
-		comparison <= 0;
-}
+	if (!is_canonical_rational(value)) {
+		return false;
+	}
 
-constexpr double rational_to_double(const Rational& value) noexcept {
-	return static_cast<double>(value.num) /
+	result = static_cast<double>(value.num) /
 		static_cast<double>(value.den);
+	return std::isfinite(result);
 }
 
-struct TimeSignature {
+struct MeterHint {
 	std::uint8_t numerator = 4;
 	std::uint8_t denominator = 4;
 
 	// Group sizes are measured in denominator-note units.
-	// Empty grouping requests explicit inference by infer_pulse_grouping().
 	std::vector<std::uint8_t> pulse_grouping{2, 2};
 };
 
-struct MetricPosition {
-	// Exact offset from measure start, expressed in whole-note units.
-	Rational offset{0, 1};
-	std::uint16_t measure_index = 0;
-};
-
-struct Duration {
-	// Exact notated duration, expressed in whole-note units.
-	Rational value{1, 4};
-};
-
-inline bool is_valid_time_signature(
-	const TimeSignature& time_signature
-) noexcept {
-	if (time_signature.numerator == 0 ||
-		time_signature.denominator == 0) {
+inline bool is_valid_meter_hint(const MeterHint& hint) noexcept {
+	if (hint.numerator == 0 || hint.denominator == 0) {
 		return false;
 	}
 
 	const unsigned int denominator =
-		static_cast<unsigned int>(time_signature.denominator);
+		static_cast<unsigned int>(hint.denominator);
 
 	if ((denominator & (denominator - 1U)) != 0U) {
 		return false;
 	}
 
-	if (time_signature.pulse_grouping.empty()) {
+	if (hint.pulse_grouping.empty()) {
 		return true;
 	}
 
 	unsigned int total = 0;
-	for (const std::uint8_t group : time_signature.pulse_grouping) {
+	for (const std::uint8_t group : hint.pulse_grouping) {
 		if (group == 0) {
 			return false;
 		}
 		total += static_cast<unsigned int>(group);
 	}
 
-	return total == static_cast<unsigned int>(
-		time_signature.numerator
+	return total == static_cast<unsigned int>(hint.numerator);
+}
+
+// Core time is measured in quarter-note beats.
+inline bool meter_length_beats(
+	const MeterHint& hint,
+	Rational& result
+) noexcept {
+	if (!is_valid_meter_hint(hint)) {
+		return false;
+	}
+
+	return make_rational(
+		static_cast<std::int64_t>(hint.numerator) * 4,
+		static_cast<std::int64_t>(hint.denominator),
+		result
 	);
 }
 
-inline bool is_valid_metric_position(
-	const MetricPosition& position,
-	const TimeSignature& time_signature
-) noexcept {
-	if (!is_valid_time_signature(time_signature) ||
-		!is_canonical_rational(position.offset) ||
-		position.offset.num < 0) {
-		return false;
-	}
-
-	Rational measure_length;
-	if (!make_rational(
-		static_cast<std::int64_t>(time_signature.numerator),
-		static_cast<std::int64_t>(time_signature.denominator),
-		measure_length
-	)) {
-		return false;
-	}
-
-	return rational_less(position.offset, measure_length);
-}
-
-inline bool is_valid_duration(const Duration& duration) noexcept {
-	return is_positive_rational(duration.value);
-}
-
-// Returns false if the meter is invalid or no documented grouping can be inferred.
+// Returns false if no deterministic conventional grouping can be inferred.
 bool infer_pulse_grouping(
-	const TimeSignature& time_signature,
+	const MeterHint& hint,
 	std::vector<std::uint8_t>& grouping
 );
 
-// Returns false when metric accent is undefined for the supplied meter/position.
+// Accent is normalized to [0,1]. Returns false when grouping/phase is unknown.
 bool metric_accent(
-	const MetricPosition& position,
-	const TimeSignature& time_signature,
+	const Rational& absolute_onset_beats,
+	const MeterHint& hint,
 	double& accent
 ) noexcept;
 
