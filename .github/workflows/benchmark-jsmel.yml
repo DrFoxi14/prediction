@@ -1,0 +1,66 @@
+name: JSMel symbolic benchmark
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "include/prediction/**"
+      - "src/**"
+      - "benchmarks/**"
+      - ".github/workflows/benchmark-jsmel.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure C++ benchmark build
+        run: >
+          cmake -S . -B build
+          -DBUILD_TESTING=ON
+          -DPREDICTION_BUILD_BENCHMARKS=ON
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Wconversion -Werror"
+          -DCMAKE_CXX_FLAGS_RELEASE="-O2 -UNDEBUG"
+
+      - name: Build core, tests, and benchmark
+        run: cmake --build build --parallel 2
+
+      - name: Run contract and engine tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Download and verify JSMel public-domain subset
+        run: >
+          python3 benchmarks/download_jsmel.py
+          --output-dir "\${RUNNER_TEMP}/jsmel"
+
+      - name: Run prequential, ablation, and infill benchmark
+        run: |
+          mkdir -p reports
+          ./build/jsmel_benchmark \
+            "\${RUNNER_TEMP}/jsmel" \
+            reports/jsmel-benchmark.md \
+            reports/jsmel-benchmark.json
+          {
+            echo
+            echo "Benchmark commit: \${GITHUB_SHA}"
+            echo "Benchmark UTC time: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> reports/jsmel-benchmark.md
+          cat reports/jsmel-benchmark.md
+
+      - name: Upload aggregate benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jsmel-benchmark-\${{ github.sha }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 90

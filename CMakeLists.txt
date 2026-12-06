@@ -12,7 +12,7 @@ add_library(prediction::core ALIAS prediction_core)
 
 target_include_directories(prediction_core
 	PUBLIC
-		${CMAKE_CURRENT_SOURCE_DIR}/include
+		\${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 target_compile_features(prediction_core PUBLIC cxx_std_17)
@@ -44,4 +44,21 @@ if(BUILD_TESTING)
 		NAME prediction_engine_tests
 		COMMAND prediction_engine_tests
 	)
+endif()
+
+option(PREDICTION_BUILD_BENCHMARKS
+	"Build optional external symbolic-music benchmark tools"
+	OFF
+)
+
+if(PREDICTION_BUILD_BENCHMARKS)
+	add_executable(jsmel_benchmark
+		benchmarks/jsmel_benchmark.cpp
+	)
+	target_link_libraries(jsmel_benchmark
+		PRIVATE
+			prediction::core
+	)
+	target_compile_features(jsmel_benchmark PRIVATE cxx_std_17)
+	set_target_properties(jsmel_benchmark PROPERTIES CXX_EXTENSIONS OFF)
 endif()
