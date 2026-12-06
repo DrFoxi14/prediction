@@ -86,6 +86,21 @@ HarmonicHint carries sounding MIDI pitches only. It can provide chord tones, a b
 
 The core must work with neither hint by inducing pulse, metric hierarchy, tonal hypotheses, and harmonic function from the event stream.
 
+### 1.4 Public core headers
+
+- pitch.hpp — MIDI range and pitch-class helpers only.
+- rhythm.hpp — exact Rational arithmetic and optional MeterHint.
+- event.hpp — notation-free MusicalEvent.
+- tonality.hpp — key/mode hypotheses, harmonic function, and pulse state.
+- memory.hpp — bounded deterministic multi-order suffix index.
+- adaptation.hpp — base/effective layer weights and surprise records.
+- context.hpp — event history, optional hints, tonal state, structural memory, effective weights, and last surprise.
+- parameters.hpp — all scoring, induction, adaptation, and search parameters.
+- prediction.hpp — Forward results and per-layer forecast distributions.
+- infill.hpp — complete Gap candidate sequences.
+- candidate_generator.hpp — finite deterministic event candidate generation.
+- engine.hpp — read-only prediction and explicit observation contracts.
+
 ## 2. Four mechanisms and two prediction modes
 
 The engine consists of three predictive scoring layers plus a fourth online adaptation mechanism.
@@ -417,10 +432,10 @@ predict_next() is strictly read-only: it does not mutate MusicalContext, adaptat
 
 Therefore, the actual event must be paired explicitly with the PredictionResult produced for the preceding context:
 
-- the first event may be ingested with observe(event), because no preceding forecast exists;
+- the first event may be ingested with observe(event), because no preceding forecast exists; this bootstrap overload is valid only for an empty history;
 - subsequent scored events use observe(actual_event, previous_prediction).
 
-PredictionResult contains a context_revision. observe(actual_event, previous_prediction) rejects stale forecasts whose revision does not match the current context. This prevents accidental learning from a prediction made against different history.
+PredictionResult contains a context_revision. observe(actual_event, previous_prediction) rejects stale forecasts whose context_revision does not match MusicalContext.revision. Every state-changing hint setter also advances revision. This prevents accidental learning from a prediction made against different history.
 
 The normal online cycle is:
 
@@ -485,7 +500,7 @@ w_{min}\le z_l\le w_{max}
 
 Require 3*w_min <= 1 <= 3*w_max. Use deterministic active-set projection with fixed layer order Micro, Gravity, Memory. The result is bounded, normalized, and independent of container iteration order.
 
-The base layer weights initialize the effective weights after normalization and the same bounded-simplex projection. The adaptation state stores effective_weights, per-layer last_surprise, aggregate last_surprise, and context_revision. PredictionResult exposes all of them.
+The base layer weights initialize the effective weights after normalization and the same bounded-simplex projection. MusicalContext stores effective_weights, per-layer last_surprise, aggregate last_surprise, a validity flag, and revision. PredictionResult exposes the same effective weights and surprise snapshot, plus the revision used to create its forecasts.
 
 This is deterministic online adaptation of explicit scoring weights, not model training.
 
@@ -502,7 +517,7 @@ This is deterministic online adaptation of explicit scoring weights, not model t
 
 ### 7.2 Gap / Infill
 
-Gap accepts left context, right context, an exact duration budget B, and exact onset of the gap. It returns complete candidate sequences of MusicalEvent and never modifies source data or engine history.
+Gap accepts left context, right context, an exact Rational duration budget B, and exact Rational onset of the gap. It returns complete candidate sequences of MusicalEvent and never modifies source data or engine history.
 
 Hard constraint:
 
